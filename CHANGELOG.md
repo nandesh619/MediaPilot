@@ -2,13 +2,20 @@
 
 All notable MediaPilot changes are recorded here.
 
+## [0.3.0] - TMDB discovery integration
+
+- Added TMDB movie and TV title search using the TMDB v3 search endpoints.
+- Added local device storage for the user's TMDB API key; no key is embedded in source or APK.
+- Added search loading, error and empty-result states.
+- Added poster, title, year, rating and overview result cards.
+- Added network permission and poster image loading.
+- Release-provider search and download actions are not connected yet.
+
 ## [0.2.0] - Discovery UI milestone
 
 - Replaced the foundation placeholder with a three-section app shell: Discover, Downloads and Settings.
 - Added a movie/TV selector and title input on the Discover screen.
-- Added clear in-app messaging that live TMDB and provider search are not connected yet.
 - Added build version, CI build number and short commit SHA to Settings.
-- Search, download, storage and Jellyfin actions remain pending their integration milestones.
 
 ## [0.1.0] - Foundation
 
