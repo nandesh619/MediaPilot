@@ -11,9 +11,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -29,10 +33,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import app.mediapilot.tmdb.TmdbClient
+import app.mediapilot.tmdb.TmdbMediaType
+import app.mediapilot.tmdb.TmdbTitle
+import kotlinx.coroutines.launch
 
 private enum class MediaType { MOVIE, TV }
 
@@ -42,7 +53,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    MediaPilotApp()
+                    MediaPilotApp(
+                        initialApiKey = getSharedPreferences("mediapilot", MODE_PRIVATE)
+                            .getString("tmdb_api_key", "") ?: "",
+                        onSaveApiKey = { key ->
+                            getSharedPreferences("mediapilot", MODE_PRIVATE).edit()
+                                .putString("tmdb_api_key", key.trim()).apply()
+                        }
+                    )
                 }
             }
         }
@@ -51,25 +69,30 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MediaPilotApp() {
+private fun MediaPilotApp(initialApiKey: String, onSaveApiKey: (String) -> Unit) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var mediaType by remember { mutableStateOf(MediaType.MOVIE) }
+    var apiKey by remember { mutableStateOf(initialApiKey) }
+    var results by remember { mutableStateOf(emptyList<TmdbTitle>()) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var searched by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val tmdbClient = remember { TmdbClient() }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("MediaPilot", fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Discover · Select · Download",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+            TopAppBar(title = {
+                Column {
+                    Text("MediaPilot", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Discover · Select · Download",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-            )
+            })
         },
         bottomBar = {
             NavigationBar {
@@ -89,15 +112,54 @@ private fun MediaPilotApp() {
                 query = query,
                 onQueryChange = { query = it },
                 mediaType = mediaType,
-                onMediaTypeChange = { mediaType = it },
+                onMediaTypeChange = {
+                    mediaType = it
+                    results = emptyList()
+                    searched = false
+                    error = null
+                },
+                results = results,
+                loading = loading,
+                error = error,
+                searched = searched,
+                onSearch = {
+                    if (apiKey.isBlank()) {
+                        error = "Add your TMDB API key in Settings before searching."
+                    } else if (query.isBlank()) {
+                        error = "Enter a movie or TV title."
+                    } else {
+                        loading = true
+                        error = null
+                        searched = true
+                        scope.launch {
+                            try {
+                                results = tmdbClient.search(
+                                    apiKey,
+                                    query,
+                                    if (mediaType == MediaType.MOVIE) TmdbMediaType.MOVIE else TmdbMediaType.TV
+                                )
+                            } catch (exception: Exception) {
+                                error = exception.message ?: "TMDB search failed. Check your connection and API key."
+                                results = emptyList()
+                            } finally {
+                                loading = false
+                            }
+                        }
+                    }
+                },
                 modifier = Modifier.padding(innerPadding)
             )
             1 -> EmptyStateScreen(
                 title = "Your downloads",
-                message = "Downloads you add will appear here. The download engine is the next stage.",
+                message = "No downloads yet. Select a title and choose a release to start building your queue.",
                 modifier = Modifier.padding(innerPadding)
             )
-            else -> SettingsScreen(modifier = Modifier.padding(innerPadding))
+            else -> SettingsScreen(
+                apiKey = apiKey,
+                onApiKeyChange = { apiKey = it },
+                onSaveApiKey = { onSaveApiKey(apiKey) },
+                modifier = Modifier.padding(innerPadding)
+            )
         }
     }
 }
@@ -108,17 +170,22 @@ private fun DiscoverScreen(
     onQueryChange: (String) -> Unit,
     mediaType: MediaType,
     onMediaTypeChange: (MediaType) -> Unit,
+    results: List<TmdbTitle>,
+    loading: Boolean,
+    error: String?,
+    searched: Boolean,
+    onSearch: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize().padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
             Spacer(Modifier.height(8.dp))
             Text("Find something to watch", style = MaterialTheme.typography.headlineMedium)
             Text(
-                "Search your library of movies and series across built-in sources.",
+                "Search TMDB for movies and TV shows.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -132,7 +199,7 @@ private fun DiscoverScreen(
                 label = { Text("Movie or TV show") },
                 placeholder = { Text("Enter a title") }
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FilterChip(
                     selected = mediaType == MediaType.MOVIE,
@@ -145,55 +212,97 @@ private fun DiscoverScreen(
                     label = { Text("TV shows") }
                 )
             }
-        }
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer
-                )
+            Button(
+                onClick = onSearch,
+                enabled = !loading,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("Search is being connected", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "This screen is the new discovery UI. TMDB title lookup and live provider results are not wired in yet, so no fake results are shown.",
-                        style = MaterialTheme.typography.bodyMedium
+                if (loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp
                     )
+                    Text("  Searching…")
+                } else {
+                    Text("Search TMDB")
+                }
+            }
+        }
+        if (error != null) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                     Text(
-                        "Next: connect TMDB search, then show matching titles and release choices.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        error,
+                        modifier = Modifier.padding(16.dp),
+                        color = MaterialTheme.colorScheme.onErrorContainer
                     )
                 }
             }
         }
-        item {
-            Text("How MediaPilot works", style = MaterialTheme.typography.titleMedium)
-            StageRow("1", "Discover", "Find a movie or series.")
-            StageRow("2", "Choose a release", "Compare quality, size and seeders.")
-            StageRow("3", "Download", "Manage progress and organize files.")
+        if (searched && !loading && error == null && results.isEmpty()) {
+            item { Text("No matching titles found.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        items(results, key = { "${it.mediaType}-${it.id}" }) { title ->
+            TitleCard(title)
+        }
+        if (!searched) {
+            item {
+                Text(
+                    "Search results will appear here. Choose a title to continue to release discovery.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun StageRow(number: String, title: String, description: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Text(number, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-        Column {
-            Text(title, fontWeight = FontWeight.Medium)
-            Text(
-                description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+private fun TitleCard(title: TmdbTitle) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            if (title.posterUrl != null) {
+                AsyncImage(
+                    model = title.posterUrl,
+                    contentDescription = "Poster for ${title.title}",
+                    modifier = Modifier.size(width = 88.dp, height = 132.dp)
+                )
+            } else {
+                Surface(
+                    modifier = Modifier.size(width = 88.dp, height = 132.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    BoxPosterPlaceholder()
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f)) {
+                Text(title.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    listOfNotNull(title.year, "★ ${"%.1f".format(title.voteAverage)}").joinToString(" · "),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    title.overview.ifBlank { "No overview available." },
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 5
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun BoxPosterPlaceholder() {
+    androidx.compose.foundation.layout.Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        Text("No poster", style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -209,14 +318,35 @@ private fun EmptyStateScreen(title: String, message: String, modifier: Modifier 
 }
 
 @Composable
-private fun SettingsScreen(modifier: Modifier = Modifier) {
+private fun SettingsScreen(
+    apiKey: String,
+    onApiKeyChange: (String) -> Unit,
+    onSaveApiKey: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Column(
         modifier = modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Settings", style = MaterialTheme.typography.headlineMedium)
-        Text("Storage, download engine and Jellyfin connection settings will be added in their respective milestones.")
-        Spacer(Modifier.height(4.dp))
+        Text("TMDB")
+        OutlinedTextField(
+            value = apiKey,
+            onValueChange = onApiKeyChange,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("TMDB API key (v3)") },
+            placeholder = { Text("Paste your API key") }
+        )
+        Button(onClick = onSaveApiKey, modifier = Modifier.fillMaxWidth()) {
+            Text("Save TMDB key")
+        }
+        Text(
+            "Your key is stored locally on this device and is not included in the APK or sent anywhere except TMDB.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(8.dp))
         Text("Build " + BuildConfig.VERSION_NAME, style = MaterialTheme.typography.bodyMedium)
         Text("CI build " + BuildConfig.BUILD_NUMBER, style = MaterialTheme.typography.bodySmall)
         Text("Commit " + BuildConfig.GIT_SHA, style = MaterialTheme.typography.bodySmall)
