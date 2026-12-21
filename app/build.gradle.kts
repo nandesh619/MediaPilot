@@ -10,30 +10,25 @@ val gitSha = providers.gradleProperty("gitSha").orElse("local").get().take(12)
 android {
     namespace = "app.mediapilot"
     compileSdk = 35
-
     defaultConfig {
         applicationId = "app.mediapilot"
         minSdk = 28
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         buildConfigField("String", "BUILD_NUMBER", "\"$buildNumber\"")
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
     }
-
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-
     kotlinOptions { jvmTarget = "17" }
-
     buildFeatures {
         compose = true
         buildConfig = true
     }
 }
-
 dependencies {
     implementation(project(":core"))
     implementation(project(":tmdb"))
