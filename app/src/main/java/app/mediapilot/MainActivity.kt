@@ -2,6 +2,9 @@ package app.mediapilot
 
 import android.os.Bundle
 import android.content.Intent
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -23,6 +26,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.AssistChip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -68,6 +75,9 @@ class MainActivity : ComponentActivity() {
                         initialApiKey = prefs.getString("tmdb_api_key", "") ?: "",
                         webToken = webToken,
                         onStartWeb = {
+                            if (android.os.Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 8787)
+                            }
                             ContextCompat.startForegroundService(this, Intent(this, MediaPilotWebService::class.java))
                         },
                         onStopWeb = {
@@ -96,6 +106,7 @@ private fun MediaPilotApp(
     var query by remember { mutableStateOf("") }
     var mediaType by remember { mutableStateOf(MediaType.MOVIE) }
     var apiKey by remember { mutableStateOf(initialApiKey) }
+    var webRunning by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf(emptyList<TmdbTitle>()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -187,8 +198,9 @@ private fun MediaPilotApp(
             else -> SettingsScreen(
                 apiKey = apiKey,
                 webToken = webToken,
-                onStartWeb = onStartWeb,
-                onStopWeb = onStopWeb,
+                webRunning = webRunning,
+                onStartWeb = { onStartWeb(); webRunning = true },
+                onStopWeb = { onStopWeb(); webRunning = false },
                 onApiKeyChange = { apiKey = it },
                 onSaveApiKey = { onSaveApiKey(apiKey) },
                 modifier = Modifier.padding(innerPadding)
@@ -360,12 +372,17 @@ private fun EmptyStateScreen(title: String, message: String, modifier: Modifier 
 private fun SettingsScreen(
     apiKey: String,
     webToken: String,
+    webRunning: Boolean,
     onStartWeb: () -> Unit,
     onStopWeb: () -> Unit,
     onApiKeyChange: (String) -> Unit,
     onSaveApiKey: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val clipboard = LocalClipboardManager.current
+    val address = "http://" + getLanAddress() + ":" + MediaPilotWebService.PORT
+    val shareText = "MediaPilot Web: $address\nAccess token: $webToken"
+    val context = androidx.compose.ui.platform.LocalContext.current
     Column(
         modifier = modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -391,12 +408,26 @@ private fun SettingsScreen(
         Spacer(Modifier.height(18.dp))
         Text("MediaPilot Web", style = MaterialTheme.typography.titleLarge)
         Text("Start local network search. Other devices on the same Wi-Fi can open this address.", style = MaterialTheme.typography.bodySmall)
-        Text("http://" + getLanAddress() + ":" + MediaPilotWebService.PORT, style = MaterialTheme.typography.bodyMedium)
-        Text("Access token: " + webToken, style = MaterialTheme.typography.bodySmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = onStartWeb) { Text("Start Web") }
-            TextButton(onClick = onStopWeb) { Text("Stop") }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(address, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = { clipboard.setText(AnnotatedString(address)) }) { Text("Copy") }
         }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Access token: $webToken", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = { clipboard.setText(AnnotatedString(webToken)) }) { Text("Copy") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = onStartWeb, enabled = !webRunning) { Text(if (webRunning) "Web Running" else "Start Web") }
+            TextButton(onClick = onStopWeb, enabled = webRunning) { Text("Stop") }
+            AssistChip(onClick = {}, label = { Text(if (webRunning) "● Running" else "○ Stopped") })
+        }
+        OutlinedButton(onClick = {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, shareText)
+            }
+            context.startActivity(Intent.createChooser(send, "Share MediaPilot connection"))
+        }) { Text("Share address + token") }
         Text("Keep this token private. Do not forward the web port to the internet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
         Text("Build " + BuildConfig.VERSION_NAME, style = MaterialTheme.typography.bodyMedium)
