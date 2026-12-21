@@ -110,7 +110,13 @@ private fun MediaPilotApp(initialApiKey: String, onSaveApiKey: (String) -> Unit)
         }
     ) { innerPadding ->
         when (selectedTab) {
-            0 -> if (selectedTitle != null) {\n                TitleDetailsScreen(title = selectedTitle!!, onBack = { selectedTitle = null }, modifier = Modifier.padding(innerPadding))\n            } else DiscoverScreen(
+            0 -> if (selectedTitle != null) {
+                TitleDetailsScreen(
+                    title = selectedTitle!!,
+                    onBack = { selectedTitle = null },
+                    modifier = Modifier.padding(innerPadding)
+                )
+            } else DiscoverScreen(
                 query = query,
                 onQueryChange = { query = it },
                 mediaType = mediaType,
