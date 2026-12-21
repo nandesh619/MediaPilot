@@ -2,5 +2,15 @@ plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.android")
 }
-android { namespace = "app.mediapilot.providers"; compileSdk = 35; defaultConfig { minSdk = 28 } }
-dependencies { implementation(project(":core")) }
+android {
+    namespace = "app.mediapilot.providers"
+    compileSdk = 35
+    defaultConfig { minSdk = 28 }
+}
+dependencies {
+    implementation(project(":core"))
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+    implementation("org.jsoup:jsoup:1.20.1")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+}
