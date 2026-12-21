@@ -87,7 +87,7 @@ class MediaPilotTorrentEngine(
                     userPaused -> TorrentState.USER_PAUSED
                     finished && status.isSeeding() -> TorrentState.SEEDING
                     finished -> TorrentState.FINISHED
-                    !handle.hasMetadata() -> TorrentState.METADATA
+                    !status.hasMetadata() -> TorrentState.METADATA
                     status.downloadRate() > 0 -> TorrentState.DOWNLOADING
                     status.numPeers() == 0 -> TorrentState.QUEUED
                     else -> TorrentState.STALLED
