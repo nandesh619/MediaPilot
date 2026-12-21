@@ -33,6 +33,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":tmdb"))
     implementation(project(":providers"))
+    implementation(project(":torrent"))
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("io.ktor:ktor-server-core-jvm:2.3.12")
     implementation("io.ktor:ktor-server-cio-jvm:2.3.12")
