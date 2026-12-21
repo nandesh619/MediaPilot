@@ -20,7 +20,7 @@ MediaPilot is a standalone Kotlin/Jetpack Compose app for discovering movies and
 | `:app` | Compose UI, navigation, application wiring |
 | `:core` | Domain models, Room, DataStore, download state |
 | `:tmdb` | TMDB client, release parsing and quality scoring |
-| `:providers` | Built-in torrent provider adapters |
+| `:providers` | Built-in torrent provider contracts and adapters |
 | `:torrent` | libtorrent4j integration and foreground download service |
 | `:library` | SAF storage, file organization, Jellyfin API |
 
