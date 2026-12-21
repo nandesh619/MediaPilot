@@ -12,4 +12,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 }
-dependencies { implementation(project(":core")) }
+dependencies {
+    implementation(project(":core"))
+    implementation("com.frostwire:jlibtorrent-android:2.1.3.4@aar")
+}
