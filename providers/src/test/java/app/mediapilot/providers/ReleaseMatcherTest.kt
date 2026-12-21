@@ -42,12 +42,13 @@ class ReleaseMatcherTest {
     @Test
     fun swarmHealthThenSourceQualityThenSizeDetermineOrder() {
         val smallButWeak = result("Film.1080p.WEBRip.Hindi", 5, 300)
-        val largerAndHealthy = result("Film.1080p.BluRay.Hindi", 80, 1400)
-        val healthySmaller = result("Film.1080p.WEB-DL.Hindi", 80, 800)
+        val largerBluRay = result("Film.1080p.BluRay.Hindi", 80, 1400)
+        val smallerWebDl = result("Film.1080p.WEB-DL.Hindi", 80, 800)
 
-        val ranked = ReleaseMatcher.rank(listOf(smallButWeak, largerAndHealthy, healthySmaller), preferences)
-        assertEquals(healthySmaller, ranked[0].result)
-        assertEquals(largerAndHealthy, ranked[1].result)
+        val ranked = ReleaseMatcher.rank(listOf(smallButWeak, largerBluRay, smallerWebDl), preferences)
+        // Same swarm health: BluRay outranks WEB-DL even though the latter is smaller.
+        assertEquals(largerBluRay, ranked[0].result)
+        assertEquals(smallerWebDl, ranked[1].result)
         assertEquals(smallButWeak, ranked[2].result)
     }
 
