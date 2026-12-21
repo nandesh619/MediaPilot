@@ -20,6 +20,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
+            @OptIn(ExperimentalMaterial3Api::class)
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     Scaffold(topBar = { TopAppBar(title = { Text("MediaPilot") }) }) { padding ->
