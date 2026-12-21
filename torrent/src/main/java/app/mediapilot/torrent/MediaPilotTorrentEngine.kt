@@ -6,6 +6,7 @@ import com.frostwire.jlibtorrent.SessionHandle
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 data class TorrentSnapshot(
     val id: String,
@@ -24,6 +25,7 @@ class MediaPilotTorrentEngine(
     private val session: SessionManager = SessionManager()
 ) {
     @Volatile private var started = false
+    private val pausedIds = ConcurrentHashMap.newKeySet<String>()
 
     suspend fun start() = withContext(Dispatchers.IO) {
         if (!started) {
@@ -58,7 +60,7 @@ class MediaPilotTorrentEngine(
                     downloadRate = s.downloadRate().toLong(),
                     uploadRate = s.uploadRate().toLong(),
                     peers = s.numPeers(),
-                    paused = s.isPaused(),
+                    paused = pausedIds.contains(handle.infoHash().toHex()),
                     finished = s.isFinished() || s.isSeeding()
                 )
             } catch (_: Exception) { null }
@@ -66,15 +68,18 @@ class MediaPilotTorrentEngine(
     }
 
     suspend fun pause(id: String) = withContext(Dispatchers.IO) {
-        findHandle(id)?.pause() ?: error("Torrent no longer exists")
+        (findHandle(id) ?: error("Torrent no longer exists")).pause()
+        pausedIds.add(id.lowercase())
     }
 
     suspend fun resume(id: String) = withContext(Dispatchers.IO) {
-        findHandle(id)?.resume() ?: error("Torrent no longer exists")
+        (findHandle(id) ?: error("Torrent no longer exists")).resume()
+        pausedIds.remove(id.lowercase())
     }
 
     suspend fun remove(id: String, deleteFiles: Boolean = false) = withContext(Dispatchers.IO) {
         val handle = findHandle(id) ?: return@withContext
+        pausedIds.remove(id.lowercase())
         if (deleteFiles) session.remove(handle, SessionHandle.DELETE_FILES)
         else session.remove(handle)
     }
@@ -97,6 +102,7 @@ class MediaPilotTorrentEngine(
     suspend fun stop() = withContext(Dispatchers.IO) {
         if (started) {
             session.stop()
+            pausedIds.clear()
             started = false
         }
     }
