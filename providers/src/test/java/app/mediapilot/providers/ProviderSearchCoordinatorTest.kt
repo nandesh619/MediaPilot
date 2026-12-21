@@ -1,0 +1,53 @@
+package app.mediapilot.providers
+
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ProviderSearchCoordinatorTest {
+    @Test
+    fun providerFailureDoesNotStopOtherProvider() = runBlocking {
+        val good = object : TorrentProvider {
+            override val id = "good"
+            override val displayName = "Good"
+            override val supportedMedia = setOf(MediaType.MOVIE)
+            override suspend fun search(query: MediaQuery) = listOf(
+                ProviderResult(id, "Example.2026.1080p", magnetUri = "magnet:?xt=urn:btih:abc")
+            )
+        }
+        val bad = object : TorrentProvider {
+            override val id = "bad"
+            override val displayName = "Bad"
+            override val supportedMedia = setOf(MediaType.MOVIE)
+            override suspend fun search(query: MediaQuery): List<ProviderResult> {
+                error("simulated provider failure")
+            }
+        }
+        val events = ProviderSearchCoordinator(listOf(good, bad))
+            .search(MediaQuery("Example", 2026, MediaType.MOVIE)).toList()
+        assertTrue(events.any { it is ProviderSearchEvent.Results && it.providerId == "good" })
+        assertTrue(events.any {
+            it is ProviderSearchEvent.Finished && it.providerId == "bad" &&
+                it.status.health == ProviderHealth.UNAVAILABLE
+        })
+    }
+
+    @Test
+    fun disabledProvidersAreNotQueried() = runBlocking {
+        var called = false
+        val provider = object : TorrentProvider {
+            override val id = "disabled"
+            override val displayName = "Disabled"
+            override val supportedMedia = setOf(MediaType.MOVIE)
+            override suspend fun search(query: MediaQuery): List<ProviderResult> {
+                called = true
+                return emptyList()
+            }
+        }
+        ProviderSearchCoordinator(listOf(provider))
+            .search(MediaQuery("Example", mediaType = MediaType.MOVIE), emptySet()).toList()
+        assertEquals(false, called)
+    }
+}
