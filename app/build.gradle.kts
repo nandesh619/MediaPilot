@@ -33,6 +33,8 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":tmdb"))
     implementation("androidx.core:core-ktx:1.16.0")
+    implementation("io.ktor:ktor-server-core-jvm:2.3.12")
+    implementation("io.ktor:ktor-server-cio-jvm:2.3.12")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation(platform("androidx.compose:compose-bom:2025.05.00"))
     implementation("androidx.compose.ui:ui")
