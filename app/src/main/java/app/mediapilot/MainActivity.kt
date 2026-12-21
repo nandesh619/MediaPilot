@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -78,6 +79,7 @@ private fun MediaPilotApp(initialApiKey: String, onSaveApiKey: (String) -> Unit)
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var searched by remember { mutableStateOf(false) }
+    var selectedTitle by remember { mutableStateOf<TmdbTitle?>(null) }
     val scope = rememberCoroutineScope()
     val tmdbClient = remember { TmdbClient() }
 
@@ -108,7 +110,7 @@ private fun MediaPilotApp(initialApiKey: String, onSaveApiKey: (String) -> Unit)
         }
     ) { innerPadding ->
         when (selectedTab) {
-            0 -> DiscoverScreen(
+            0 -> if (selectedTitle != null) {\n                TitleDetailsScreen(title = selectedTitle!!, onBack = { selectedTitle = null }, modifier = Modifier.padding(innerPadding))\n            } else DiscoverScreen(
                 query = query,
                 onQueryChange = { query = it },
                 mediaType = mediaType,
