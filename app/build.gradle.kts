@@ -4,6 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val buildNumber = providers.gradleProperty("buildNumber").orElse("local").get()
+val gitSha = providers.gradleProperty("gitSha").orElse("local").get().take(12)
+
 android {
     namespace = "app.mediapilot"
     compileSdk = 35
@@ -14,9 +17,14 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        buildConfigField("String", "BUILD_NUMBER", "\"$buildNumber\"")
+        buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 }
 
 dependencies {
