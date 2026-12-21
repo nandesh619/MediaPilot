@@ -1,6 +1,11 @@
 package app.mediapilot
 
 import android.os.Bundle
+import android.content.Intent
+import androidx.core.content.ContextCompat
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.util.UUID
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -51,16 +56,26 @@ private enum class MediaType { MOVIE, TV }
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val prefs = getSharedPreferences("mediapilot", MODE_PRIVATE)
+        val webToken = prefs.getString(MediaPilotWebService.TOKEN_PREF, null)
+            ?: UUID.randomUUID().toString().replace("-", "").also {
+                prefs.edit().putString(MediaPilotWebService.TOKEN_PREF, it).apply()
+            }
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     MediaPilotApp(
-                        initialApiKey = getSharedPreferences("mediapilot", MODE_PRIVATE)
-                            .getString("tmdb_api_key", "") ?: "",
-                        onSaveApiKey = { key ->
-                            getSharedPreferences("mediapilot", MODE_PRIVATE).edit()
-                                .putString("tmdb_api_key", key.trim()).apply()
-                        }
+                        initialApiKey = prefs.getString("tmdb_api_key", "") ?: "",
+                        webToken = webToken,
+                        onStartWeb = {
+                            ContextCompat.startForegroundService(this, Intent(this, MediaPilotWebService::class.java))
+                        },
+                        onStopWeb = {
+                            startService(Intent(this, MediaPilotWebService::class.java).apply {
+                                action = MediaPilotWebService.ACTION_STOP
+                            })
+                        },
+                        onSaveApiKey = { key -> prefs.edit().putString("tmdb_api_key", key.trim()).apply() }
                     )
                 }
             }
@@ -70,7 +85,13 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MediaPilotApp(initialApiKey: String, onSaveApiKey: (String) -> Unit) {
+private fun MediaPilotApp(
+    initialApiKey: String,
+    webToken: String,
+    onStartWeb: () -> Unit,
+    onStopWeb: () -> Unit,
+    onSaveApiKey: (String) -> Unit
+) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var mediaType by remember { mutableStateOf(MediaType.MOVIE) }
@@ -165,6 +186,9 @@ private fun MediaPilotApp(initialApiKey: String, onSaveApiKey: (String) -> Unit)
             )
             else -> SettingsScreen(
                 apiKey = apiKey,
+                webToken = webToken,
+                onStartWeb = onStartWeb,
+                onStopWeb = onStopWeb,
                 onApiKeyChange = { apiKey = it },
                 onSaveApiKey = { onSaveApiKey(apiKey) },
                 modifier = Modifier.padding(innerPadding)
@@ -335,6 +359,9 @@ private fun EmptyStateScreen(title: String, message: String, modifier: Modifier 
 @Composable
 private fun SettingsScreen(
     apiKey: String,
+    webToken: String,
+    onStartWeb: () -> Unit,
+    onStopWeb: () -> Unit,
     onApiKeyChange: (String) -> Unit,
     onSaveApiKey: () -> Unit,
     modifier: Modifier = Modifier
@@ -361,6 +388,16 @@ private fun SettingsScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Spacer(Modifier.height(18.dp))
+        Text("MediaPilot Web", style = MaterialTheme.typography.titleLarge)
+        Text("Start local network search. Other devices on the same Wi-Fi can open this address.", style = MaterialTheme.typography.bodySmall)
+        Text("http://" + getLanAddress() + ":" + MediaPilotWebService.PORT, style = MaterialTheme.typography.bodyMedium)
+        Text("Access token: " + webToken, style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = onStartWeb) { Text("Start Web") }
+            TextButton(onClick = onStopWeb) { Text("Stop") }
+        }
+        Text("Keep this token private. Do not forward the web port to the internet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
         Text("Build " + BuildConfig.VERSION_NAME, style = MaterialTheme.typography.bodyMedium)
         Text("CI build " + BuildConfig.BUILD_NUMBER, style = MaterialTheme.typography.bodySmall)
@@ -401,3 +438,11 @@ private fun TitleDetailsScreen(
         )
     }
 }
+
+private fun getLanAddress(): String = try {
+    NetworkInterface.getNetworkInterfaces().toList()
+        .flatMap { it.inetAddresses.toList() }
+        .filterIsInstance<Inet4Address>()
+        .firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
+        ?.hostAddress ?: "tablet-ip"
+} catch (_: Exception) { "tablet-ip" }
