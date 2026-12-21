@@ -31,7 +31,7 @@ class HtmlTorrentProvider(
         val seeders: String? = null,
         val leechers: String? = null,
         val detailsLink: String? = null,
-        val detailMagnetLink: String = "a[href^=magnet:]",
+        val detailMagnetLink: String = "a[href^='magnet:']",
         val detailTorrentLink: String? = null,
     )
 
