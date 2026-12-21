@@ -29,10 +29,21 @@ jobs:
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - name: Build debug APK
-        run: gradle assembleDebug
+        run: gradle assembleDebug -PbuildNumber=${{ github.run_number }} -PgitSha=${{ github.sha }}
+      - name: Name APK with traceable build identity
+        shell: bash
+        run: |
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          SHORT_SHA="${GITHUB_SHA::12}"
+          mkdir -p artifacts
+          cp app/build/outputs/apk/debug/*.apk "artifacts/MediaPilot-v${VERSION}-build${GITHUB_RUN_NUMBER}-${SHORT_SHA}-debug.apk"
+          echo "### MediaPilot build" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Version: ${VERSION}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- CI build: ${GITHUB_RUN_NUMBER}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commit: ${GITHUB_SHA}" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: MediaPilot-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: MediaPilot-v0.1.0-build${{ github.run_number }}-${{ github.sha }}
+          path: artifacts/*.apk
           if-no-files-found: error
