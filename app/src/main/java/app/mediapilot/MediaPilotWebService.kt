@@ -33,6 +33,7 @@ class MediaPilotWebService : Service() {
         if (intent?.action == ACTION_STOP) {
             server?.stop(500, 1000)
             server = null
+            getSharedPreferences("mediapilot", MODE_PRIVATE).edit().putBoolean(RUNNING_PREF, false).apply()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -86,6 +87,7 @@ class MediaPilotWebService : Service() {
                     }
                 }
             }.start(wait = false)
+            getSharedPreferences("mediapilot", MODE_PRIVATE).edit().putBoolean(RUNNING_PREF, true).apply()
         }
         return START_STICKY
     }
@@ -115,6 +117,7 @@ class MediaPilotWebService : Service() {
     override fun onDestroy() {
         server?.stop(500, 1000)
         server = null
+        getSharedPreferences("mediapilot", MODE_PRIVATE).edit().putBoolean(RUNNING_PREF, false).apply()
         super.onDestroy()
     }
 
@@ -123,6 +126,7 @@ class MediaPilotWebService : Service() {
     companion object {
         const val PORT = 8787
         const val TOKEN_PREF = "web_access_token"
+        const val RUNNING_PREF = "web_running"
         const val ACTION_STOP = "app.mediapilot.action.STOP_WEB"
         private const val CHANNEL_ID = "mediapilot_web"
         private const val NOTIFICATION_ID = 8787
@@ -140,10 +144,14 @@ img{width:76px;align-self:flex-start;border-radius:6px}.muted{color:#aab4c0;font
 <form id="search"><select id="type"><option value="movie">Movies</option><option value="tv">TV shows</option></select>
 <input id="q" placeholder="Search a title" required><button>Search</button></form><div id="status" class="muted"></div><main id="results"></main>
 <script>
-const form=document.querySelector('#search'),status=document.querySelector('#status'),results=document.querySelector('#results');
+const form=document.querySelector('#search'),status=document.querySelector('#status'),results=document.querySelector('#results'),tokenInput=document.querySelector('#token');
+tokenInput.value=localStorage.getItem('mediapilot_token')||'';
+async function checkConnection(){if(!tokenInput.value)return;try{const r=await fetch('/api/status',{headers:{'X-MediaPilot-Token':tokenInput.value}});if(r.ok)status.textContent='Connected to MediaPilot';else status.textContent='Enter a valid access token';}catch(_){status.textContent='Cannot reach MediaPilot';}}
+tokenInput.addEventListener('change',()=>{localStorage.setItem('mediapilot_token',tokenInput.value.trim());checkConnection();});
+checkConnection();
 form.addEventListener('submit',async e=>{e.preventDefault();status.textContent='Searching…';results.replaceChildren();
-try{const r=await fetch('/api/search?q='+encodeURIComponent(document.querySelector('#q').value)+'&type='+document.querySelector('#type').value,{headers:{'X-MediaPilot-Token':document.querySelector('#token').value}});
-if(!r.ok)throw new Error(r.status===401?'Invalid access token':'Search failed: '+r.status);const data=await r.json();status.textContent=data.length+' results';
+try{const r=await fetch('/api/search?q='+encodeURIComponent(document.querySelector('#q').value)+'&type='+document.querySelector('#type').value,{headers:{'X-MediaPilot-Token':tokenInput.value}});
+if(!r.ok)throw new Error(r.status===401?'Invalid access token':'Search failed: '+r.status);localStorage.setItem('mediapilot_token',tokenInput.value.trim());const data=await r.json();status.textContent=data.length+' results';
 for(const item of data){const card=document.createElement('article');card.className='card';if(item.poster){const img=document.createElement('img');img.src=item.poster;img.alt='';card.append(img)}
 const info=document.createElement('div'),h=document.createElement('h3'),meta=document.createElement('p'),desc=document.createElement('p');h.textContent=item.title;meta.className='muted';meta.textContent=[item.year,item.rating?'★ '+item.rating.toFixed(1):''].filter(Boolean).join(' · ');desc.textContent=item.overview;info.append(h,meta,desc);card.append(info);results.append(card)}
 }catch(err){status.textContent=err.message}});
