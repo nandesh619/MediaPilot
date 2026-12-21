@@ -1,6 +1,7 @@
 package app.mediapilot.providers
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -46,6 +47,16 @@ class ProviderSearchCoordinator(
                                 lastSuccessEpochMillis = System.currentTimeMillis(),
                             ),
                         ))
+                    } catch (timeout: TimeoutCancellationException) {
+                        send(ProviderSearchEvent.Finished(
+                            provider.id,
+                            ProviderStatus(
+                                providerId = provider.id,
+                                health = ProviderHealth.DEGRADED,
+                                consecutiveFailures = 1,
+                                lastError = "Provider timed out",
+                            ),
+                        ))
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Throwable) {
@@ -53,8 +64,7 @@ class ProviderSearchCoordinator(
                             provider.id,
                             ProviderStatus(
                                 providerId = provider.id,
-                                health = if (failure is kotlinx.coroutines.TimeoutCancellationException)
-                                    ProviderHealth.DEGRADED else ProviderHealth.UNAVAILABLE,
+                                health = ProviderHealth.UNAVAILABLE,
                                 consecutiveFailures = 1,
                                 lastError = failure.message ?: failure::class.java.simpleName,
                             ),
