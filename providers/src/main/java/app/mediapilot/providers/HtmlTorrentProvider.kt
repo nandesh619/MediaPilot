@@ -51,6 +51,9 @@ class HtmlTorrentProvider(
                 .timeout(connectTimeoutMillis)
                 .get()
         }
+        if (CloudflareChallengeDetector.isChallenge(document)) {
+            throw CloudflareChallengeException(displayName)
+        }
         return parse(document)
     }
 
