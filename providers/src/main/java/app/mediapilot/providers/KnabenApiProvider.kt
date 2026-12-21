@@ -25,7 +25,10 @@ class KnabenApiProvider(
     override suspend fun search(query: MediaQuery): List<ProviderResult> =
         withContext(Dispatchers.IO) {
             val body = JSONObject()
+                .put("search_type", "100%")
+                .put("search_field", "title")
                 .put("query", buildQuery(query))
+                .put("from", 0)
                 .put("size", 100)
                 .put("order_by", "seeders")
                 .put("order_direction", "desc")
@@ -53,19 +56,31 @@ class KnabenApiProvider(
                 val item = hits.optJSONObject(i) ?: continue
                 val title = (item.optString("title") ?: "").trim()
                 val magnet = (item.optString("magnetUrl") ?: "").trim()
-                if (title.isBlank() || !magnet.startsWith("magnet:?", ignoreCase = true)) continue
-                val hash = (item.optString("hash") ?: "")
+                val link = (item.optString("link") ?: "").trim()
+                val torrentUrl = link.takeIf { it.startsWith("https://", ignoreCase = true) }
+                if (title.isBlank()) continue
+                if (!magnet.startsWith("magnet:?", ignoreCase = true) && torrentUrl == null) continue
+
+                val rawHash = (item.optString("hash") ?: "")
                     .ifBlank { extractHash(magnet).orEmpty() }
-                    .takeIf { it.matches(Regex("(?i)^[a-f0-9]{40}$")) }
+                val hash = rawHash.takeIf { it.matches(Regex("(?i)^[a-f0-9]{40}$")) }
+
+                // Prefer recent live scrape counts; fall back to cached origin counts.
+                val liveSeeders = item.optInt("liveSeeders", -1)
+                val cachedSeeders = item.optInt("seeders", -1)
+                val livePeers = item.optInt("livePeers", -1)
+                val cachedPeers = item.optInt("peers", -1)
+
                 add(
                     ProviderResult(
                         providerId = id,
                         releaseTitle = title,
-                        magnetUri = magnet,
+                        magnetUri = magnet.takeIf { it.startsWith("magnet:?", ignoreCase = true) },
+                        torrentUrl = torrentUrl,
                         infoHash = hash?.lowercase(),
                         sizeBytes = item.optLong("bytes").takeIf { it > 0 },
-                        seeders = item.optInt("seeders", -1).takeIf { it >= 0 },
-                        leechers = item.optInt("peers", -1).takeIf { it >= 0 },
+                        seeders = (liveSeeders.takeIf { it > 0 } ?: cachedSeeders).takeIf { it >= 0 },
+                        leechers = (livePeers.takeIf { it > 0 } ?: cachedPeers).takeIf { it >= 0 },
                     )
                 )
             }
