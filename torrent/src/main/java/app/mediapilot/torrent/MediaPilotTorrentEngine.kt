@@ -15,7 +15,6 @@ data class TorrentSnapshot(
     val downloadRate: Long,
     val uploadRate: Long,
     val peers: Int,
-    val seeds: Int,
     val paused: Boolean,
     val finished: Boolean
 )
@@ -45,46 +44,42 @@ class MediaPilotTorrentEngine(
     suspend fun snapshots(): List<TorrentSnapshot> = withContext(Dispatchers.IO) {
         if (!started) return@withContext emptyList()
         session.torrentHandles.mapNotNull { handle ->
-            if (!handle.isValid) return@mapNotNull null
-            val status = handle.status()
-            val hash = handle.infoHash().toHex()
-            TorrentSnapshot(
-                id = hash,
-                name = status.name().ifBlank { "Fetching torrent metadata…" },
-                progress = status.progress().coerceIn(0f, 1f),
-                downloadedBytes = status.totalDone(),
-                totalBytes = status.totalWanted(),
-                downloadRate = status.downloadRate().toLong(),
-                uploadRate = status.uploadRate().toLong(),
-                peers = status.numPeers(),
-                seeds = status.numSeeds(),
-                paused = status.isPaused(),
-                finished = status.isFinished()
-            )
+            try {
+                if (!handle.isValid) return@mapNotNull null
+                val s = handle.status()
+                val name = s.name().takeIf { it.isNotBlank() } ?: "Fetching torrent metadata…"
+                TorrentSnapshot(
+                    id = handle.infoHash().toHex(),
+                    name = name,
+                    progress = s.progress().coerceIn(0f, 1f),
+                    downloadedBytes = s.totalDone(),
+                    totalBytes = s.totalWanted(),
+                    downloadRate = s.downloadRate().toLong(),
+                    uploadRate = s.uploadRate().toLong(),
+                    peers = s.numPeers(),
+                    paused = s.isPaused(),
+                    finished = s.isFinished() || s.isSeeding()
+                )
+            } catch (_: Exception) { null }
         }
     }
 
-    suspend fun pauseTorrent(id: String) = withContext(Dispatchers.IO) {
-        findHandle(id)?.pause()
+    suspend fun pause(id: String) = withContext(Dispatchers.IO) {
+        findHandle(id)?.pause() ?: error("Torrent no longer exists")
     }
 
-    suspend fun resumeTorrent(id: String) = withContext(Dispatchers.IO) {
-        findHandle(id)?.resume()
+    suspend fun resume(id: String) = withContext(Dispatchers.IO) {
+        findHandle(id)?.resume() ?: error("Torrent no longer exists")
     }
 
-    suspend fun removeTorrent(id: String, deleteFiles: Boolean = false) = withContext(Dispatchers.IO) {
+    suspend fun remove(id: String, deleteFiles: Boolean = false) = withContext(Dispatchers.IO) {
         val handle = findHandle(id) ?: return@withContext
-        if (deleteFiles) {
-            session.remove(handle, com.frostwire.jlibtorrent.swig.remove_flags_t())
-        } else {
-            session.remove(handle)
-        }
+        if (deleteFiles) session.remove(handle, com.frostwire.jlibtorrent.RemoveFlags.DELETE_FILES)
+        else session.remove(handle)
     }
 
     private fun findHandle(id: String) =
-        if (started) session.torrentHandles.firstOrNull {
-            it.isValid && it.infoHash().toHex().equals(id, ignoreCase = true)
-        } else null
+        session.torrentHandles.firstOrNull { it.isValid && it.infoHash().toHex().equals(id, true) }
 
     suspend fun activeTorrentCount(): Int = withContext(Dispatchers.IO) {
         if (started) session.torrentHandles.size else 0
@@ -92,10 +87,6 @@ class MediaPilotTorrentEngine(
 
     suspend fun downloadRateBytesPerSecond(): Long = withContext(Dispatchers.IO) {
         if (started) session.downloadRate() else 0L
-    }
-
-    suspend fun uploadRateBytesPerSecond(): Long = withContext(Dispatchers.IO) {
-        if (started) session.uploadRate() else 0L
     }
 
     suspend fun stop() = withContext(Dispatchers.IO) {
