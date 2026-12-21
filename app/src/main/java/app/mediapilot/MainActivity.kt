@@ -56,6 +56,7 @@ import coil.compose.AsyncImage
 import app.mediapilot.tmdb.TmdbClient
 import app.mediapilot.tmdb.TmdbMediaType
 import app.mediapilot.tmdb.TmdbTitle
+import app.mediapilot.torrent.MediaPilotTorrentEngine
 import kotlinx.coroutines.launch
 
 private enum class MediaType { MOVIE, TV }
@@ -192,11 +193,7 @@ private fun MediaPilotApp(
                 },
                 modifier = Modifier.padding(innerPadding)
             )
-            1 -> EmptyStateScreen(
-                title = "Your downloads",
-                message = "No downloads yet. Select a title and choose a release to start building your queue.",
-                modifier = Modifier.padding(innerPadding)
-            )
+            1 -> DownloadsScreen(modifier = Modifier.padding(innerPadding))
             else -> SettingsScreen(
                 apiKey = apiKey,
                 webToken = webToken,
@@ -208,6 +205,104 @@ private fun MediaPilotApp(
                 modifier = Modifier.padding(innerPadding)
             )
         }
+    }
+}
+
+
+@Composable
+private fun DownloadsScreen(modifier: Modifier = Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val engine = remember { MediaPilotTorrentEngine() }
+    val scope = rememberCoroutineScope()
+    var magnet by remember { mutableStateOf("") }
+    var engineStarted by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("Torrent engine is stopped.") }
+    var activeCount by remember { mutableIntStateOf(0) }
+    var downloadRate by remember { mutableStateOf("0 B/s") }
+
+    Column(modifier = modifier.fillMaxSize().padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Downloads", style = MaterialTheme.typography.headlineMedium)
+        Text("Built-in torrent engine · jlibtorrent",
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (engineStarted) "Engine running" else "Engine stopped",
+                    fontWeight = FontWeight.SemiBold)
+                Text("Active torrents: $activeCount")
+                Text("Session download rate: $downloadRate")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(enabled = !busy && !engineStarted, onClick = {
+                        busy = true
+                        scope.launch {
+                            try {
+                                engine.start()
+                                engineStarted = true
+                                status = "Engine initialised. Add a magnet to test the session."
+                            } catch (e: Exception) {
+                                status = e.message ?: "Engine failed to start."
+                            } finally { busy = false }
+                        }
+                    }) { Text(if (busy) "Starting…" else "Start engine") }
+                    OutlinedButton(enabled = !busy && engineStarted && activeCount == 0, onClick = {
+                        busy = true
+                        scope.launch {
+                            try {
+                                engine.stop()
+                                engineStarted = false
+                                status = "Engine stopped."
+                            } catch (e: Exception) {
+                                status = e.message ?: "Could not stop engine."
+                            } finally { busy = false }
+                        }
+                    }) { Text("Stop engine") }
+                    OutlinedButton(enabled = engineStarted && !busy, onClick = {
+                        scope.launch {
+                            try {
+                                activeCount = engine.activeTorrentCount()
+                                val rate = engine.downloadRateBytesPerSecond()
+                                downloadRate = when {
+                                    rate >= 1_000_000 -> "%.2f MB/s".format(rate / 1_000_000.0)
+                                    rate >= 1_000 -> "%.1f kB/s".format(rate / 1_000.0)
+                                    else -> "$rate B/s"
+                                }
+                            } catch (e: Exception) {
+                                status = e.message ?: "Could not read engine status."
+                            }
+                        }
+                    }) { Text("Refresh") }
+                }
+            }
+        }
+        Text("Add magnet link", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(value = magnet, onValueChange = { magnet = it },
+            modifier = Modifier.fillMaxWidth(), label = { Text("Magnet URI") },
+            placeholder = { Text("magnet:?xt=urn:btih:…") }, minLines = 2)
+        Button(
+            enabled = engineStarted && !busy && magnet.trim().startsWith("magnet:?", true),
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                busy = true
+                scope.launch {
+                    try {
+                        engine.addMagnet(magnet.trim(), java.io.File(context.filesDir, "downloads"))
+                        activeCount = engine.activeTorrentCount()
+                        status = "Magnet submitted to the torrent engine."
+                        magnet = ""
+                    } catch (e: Exception) {
+                        status = e.message ?: "Could not add magnet."
+                    } finally { busy = false }
+                }
+            }
+        ) { Text(if (busy) "Working…" else "Add torrent") }
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            modifier = Modifier.fillMaxWidth()) {
+            Text(status, modifier = Modifier.padding(14.dp))
+        }
+        Text("Early engine test screen. Downloads are currently stored in app-private internal storage. Queue persistence, pause/resume, notification controls and removable-storage support are not implemented yet.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
