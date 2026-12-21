@@ -2,7 +2,7 @@ package app.mediapilot
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -13,21 +13,77 @@ import app.mediapilot.tmdb.TmdbTitle
 import app.mediapilot.tmdb.TmdbMediaType
 import kotlinx.coroutines.launch
 
+private val resolutions = listOf("2160p", "1080p", "720p", "576p", "480p")
+private val audioLanguages = listOf(
+    "English", "Hindi", "Marathi", "Telugu", "Tamil", "Malayalam", "Bengali",
+    "Japanese", "Korean", "Spanish", "French", "German", "Chinese", "Russian", "Arabic"
+)
+
 @Composable
 fun ProviderSearchScreen(title: TmdbTitle, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val providers = remember { listOf(YtsApiProvider(), PirateBayApiProvider()) + PublicHtmlProviders.providers() }
     val coordinator = remember { ProviderSearchCoordinator(providers) }
     val results = remember { mutableStateListOf<ProviderResult>() }
     val statuses = remember { mutableStateListOf<String>() }
+    var selectedResolution by remember { mutableStateOf("1080p") }
+    var selectedLanguage by remember { mutableStateOf("English") }
+    var resolutionMenu by remember { mutableStateOf(false) }
+    var languageMenu by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val mediaType = if (title.mediaType == TmdbMediaType.MOVIE) ProviderMediaType.MOVIE else ProviderMediaType.TV
+    val ranked = remember(results.toList(), selectedResolution, selectedLanguage) {
+        ReleaseMatcher.rank(
+            results.toList(),
+            ReleaseMatchPreferences(selectedResolution, selectedLanguage)
+        )
+    }
+
     Column(modifier.fillMaxSize().padding(20.dp)) {
         OutlinedButton(onClick = onBack) { Text("Back to results") }
         Text(title.title, style = MaterialTheme.typography.headlineSmall)
-        Text("Search built-in torrent providers. Results are candidates only; downloads are not connected yet.", style = MaterialTheme.typography.bodySmall)
+        Text(
+            "Choose the quality you want. MediaPilot filters and ranks matching releases; downloads are not connected yet.",
+            style = MaterialTheme.typography.bodySmall
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.weight(1f)) {
+                Text("Resolution", style = MaterialTheme.typography.labelMedium)
+                Box {
+                    OutlinedButton(onClick = { resolutionMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(selectedResolution)
+                    }
+                    DropdownMenu(expanded = resolutionMenu, onDismissRequest = { resolutionMenu = false }) {
+                        resolutions.forEach { value ->
+                            DropdownMenuItem(text = { Text(value) }, onClick = {
+                                selectedResolution = value
+                                resolutionMenu = false
+                            })
+                        }
+                    }
+                }
+            }
+            Column(Modifier.weight(1f)) {
+                Text("Audio language", style = MaterialTheme.typography.labelMedium)
+                Box {
+                    OutlinedButton(onClick = { languageMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(selectedLanguage)
+                    }
+                    DropdownMenu(expanded = languageMenu, onDismissRequest = { languageMenu = false }) {
+                        audioLanguages.forEach { value ->
+                            DropdownMenuItem(text = { Text(value) }, onClick = {
+                                selectedLanguage = value
+                                languageMenu = false
+                            })
+                        }
+                    }
+                }
+            }
+        }
+
         Button(onClick = {
             results.clear(); statuses.clear(); error = null; searching = true; finished = false
             scope.launch {
@@ -36,29 +92,89 @@ fun ProviderSearchScreen(title: TmdbTitle, onBack: () -> Unit, modifier: Modifie
                     coordinator.search(query).collect { event ->
                         when (event) {
                             is ProviderSearchEvent.Results -> results.addAll(event.results)
-                            is ProviderSearchEvent.Finished -> statuses.add(event.providerId + ": " + event.status.health.name.lowercase() + (event.status.lastError?.let { " — " + it } ?: ""))
+                            is ProviderSearchEvent.Finished -> statuses.add(
+                                event.providerId + ": " + event.status.health.name.lowercase() +
+                                    (event.status.lastError?.let { " — " + it } ?: "")
+                            )
                         }
                     }
-                } catch (failure: Exception) { error = failure.message ?: "Provider search failed." }
-                finally { searching = false; finished = true }
+                } catch (failure: Exception) {
+                    error = failure.message ?: "Provider search failed."
+                } finally {
+                    searching = false
+                    finished = true
+                }
             }
         }, enabled = !searching, modifier = Modifier.fillMaxWidth()) {
-            if (searching) { CircularProgressIndicator(strokeWidth = 2.dp); Text("  Searching providers…") }
-            else Text(if (finished) "Search again" else "Search releases")
+            if (searching) {
+                CircularProgressIndicator(strokeWidth = 2.dp)
+                Text("  Searching providers…")
+            } else Text(if (finished) "Search again" else "Search releases")
         }
+
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+
+        if (finished) {
+            Text(
+                "${ranked.size} matching release(s) from ${results.size} result(s)",
+                style = MaterialTheme.typography.titleSmall
+            )
+            if (ranked.isEmpty()) {
+                Text(
+                    "No reliable release matched both ${selectedResolution} and ${selectedLanguage}. Try another resolution or audio language.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                val best = ranked.first()
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("Top match", style = MaterialTheme.typography.labelLarge)
+                        Text(best.result.releaseTitle, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "${best.metadata.source ?: "Source unknown"} · ${best.result.seeders ?: 0} seeders · " +
+                                (best.result.sizeBytes?.let { "%.2f GB".format(it / 1073741824.0) } ?: "Size unknown"),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text("Candidate only — not added to downloads.", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+
         if (statuses.isNotEmpty()) {
             Text("Provider status", style = MaterialTheme.typography.titleMedium)
             statuses.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
-        if (finished && results.isEmpty()) Text("No results returned by the configured providers.")
+
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(results, key = { it.infoHash ?: it.magnetUri ?: it.torrentUrl.orEmpty() }) { result ->
+            itemsIndexed(ranked, key = { index, item ->
+                item.result.infoHash ?: item.result.magnetUri ?: item.result.torrentUrl ?: "${item.result.providerId}-${item.result.releaseTitle}-$index"
+            }) { index, item ->
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(result.releaseTitle, style = MaterialTheme.typography.titleSmall)
-                        Text(listOfNotNull(result.providerId, result.sizeBytes?.let { "%.2f GB".format(it / 1073741824.0) }, result.seeders?.let { "↑ " + it }, result.leechers?.let { "↓ " + it }).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                        Text(if (result.magnetUri != null) "Magnet available" else "Torrent file link available", style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            if (index == 0) "1 · Best match" else "${index + 1} · Ranked match",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(item.result.releaseTitle, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            listOfNotNull(
+                                item.result.providerId,
+                                item.metadata.source,
+                                item.result.sizeBytes?.let { "%.2f GB".format(it / 1073741824.0) },
+                                item.result.seeders?.let { "↑ $it" },
+                                item.result.leechers?.let { "↓ $it" }
+                            ).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            if (item.result.magnetUri != null) "Magnet available" else "Torrent file link available",
+                            style = MaterialTheme.typography.labelSmall
+                        )
                     }
                 }
             }
