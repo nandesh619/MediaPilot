@@ -145,7 +145,7 @@ private fun MediaPilotApp(
     ) { innerPadding ->
         when (selectedTab) {
             0 -> if (selectedTitle != null) {
-                TitleDetailsScreen(
+                ProviderSearchScreen(
                     title = selectedTitle!!,
                     onBack = { selectedTitle = null },
                     modifier = Modifier.padding(innerPadding)
