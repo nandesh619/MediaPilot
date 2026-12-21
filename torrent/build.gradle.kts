@@ -15,4 +15,5 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation("com.frostwire:jlibtorrent-android:2.1.3.4@aar")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
 }
