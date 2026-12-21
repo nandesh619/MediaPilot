@@ -326,11 +326,16 @@ private fun DownloadsScreen(modifier: Modifier = Modifier) {
                         progress = { torrent.progress },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    val stateLabel = when {
-                        torrent.finished -> "Seeding / Complete"
-                        torrent.paused -> "Paused"
-                        torrent.downloadRate > 0 -> "Downloading"
-                        else -> "Waiting for peers / metadata"
+                    val stateLabel = when (torrent.state) {
+                        app.mediapilot.torrent.TorrentState.ERROR -> "Error"
+                        app.mediapilot.torrent.TorrentState.USER_PAUSED -> "Paused"
+                        app.mediapilot.torrent.TorrentState.QUEUED -> "Queued"
+                        app.mediapilot.torrent.TorrentState.CHECKING -> "Checking files"
+                        app.mediapilot.torrent.TorrentState.METADATA -> "Fetching metadata"
+                        app.mediapilot.torrent.TorrentState.DOWNLOADING -> "Downloading"
+                        app.mediapilot.torrent.TorrentState.STALLED -> "Stalled"
+                        app.mediapilot.torrent.TorrentState.SEEDING -> "Seeding"
+                        app.mediapilot.torrent.TorrentState.FINISHED -> "Complete"
                     }
                     Text(stateLabel, style = MaterialTheme.typography.bodySmall)
                     Text(
@@ -351,9 +356,13 @@ private fun DownloadsScreen(modifier: Modifier = Modifier) {
                         TextButton(enabled = !busy, onClick = {
                             scope.launch {
                                 try {
-                                    engine.remove(torrent.id, deleteFiles = false)
+                                    val removed = engine.remove(torrent.id, deleteFiles = false)
                                     torrents = engine.snapshots()
-                                    status = "Torrent removed from queue. Downloaded files were kept."
+                                    status = if (removed) {
+                                        "Torrent removed from queue. Downloaded files were kept."
+                                    } else {
+                                        "Torrent was already absent from the queue."
+                                    }
                                 } catch (e: Exception) { status = e.message ?: "Could not remove torrent." }
                             }
                         }) { Text("Remove") }
