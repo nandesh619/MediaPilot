@@ -160,7 +160,7 @@ fun ProviderSearchScreen(title: TmdbTitle, onBack: () -> Unit, modifier: Modifie
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             itemsIndexed(ranked, key = { index, item ->
-                item.result.infoHash ?: item.result.magnetUri ?: item.result.torrentUrl ?: "${item.result.providerId}-${item.result.releaseTitle}-$index"
+                "${item.result.providerId}:" + (item.result.infoHash ?: item.result.magnetUri ?: item.result.torrentUrl ?: "${item.result.releaseTitle}-$index")
             }) { index, item ->
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
