@@ -69,8 +69,8 @@ object ReleaseParser {
         val resolution = resolutionPatterns.firstOrNull { it.first.containsMatchIn(title) }?.second
         val source = sourcePatterns.firstOrNull { it.second.containsMatchIn(title) }?.first
         val codec = when {
-            Regex("(?i)(?<![a-z0-9])(?:x265|h\.265|hevc)(?![a-z0-9])").containsMatchIn(title) -> "HEVC"
-            Regex("(?i)(?<![a-z0-9])(?:x264|h\.264|avc)(?![a-z0-9])").containsMatchIn(title) -> "AVC"
+            Regex("(?i)(?<![a-z0-9])(?:x265|h\\.265|hevc)(?![a-z0-9])").containsMatchIn(title) -> "HEVC"
+            Regex("(?i)(?<![a-z0-9])(?:x264|h\\.264|avc)(?![a-z0-9])").containsMatchIn(title) -> "AVC"
             Regex("(?i)(?<![a-z0-9])av1(?![a-z0-9])").containsMatchIn(title) -> "AV1"
             else -> null
         }
@@ -78,7 +78,7 @@ object ReleaseParser {
             if (Regex("(?i)(?<![a-z0-9])(?:truehd|dts[ ._-]?hd(?:[ ._-]?ma)?)(?![a-z0-9])").containsMatchIn(title)) add("DTS-HD/TrueHD")
             if (Regex("(?i)(?<![a-z0-9])(?:dts|dtshd)(?![a-z0-9])").containsMatchIn(title)) add("DTS")
             if (Regex("(?i)(?<![a-z0-9])(?:eac3|ddp?5?1|ac3)(?![a-z0-9])").containsMatchIn(title)) add("Dolby Digital")
-            if (Regex("(?i)(?<![a-z0-9])(?:aac|aac2\.0)(?![a-z0-9])").containsMatchIn(title)) add("AAC")
+            if (Regex("(?i)(?<![a-z0-9])(?:aac|aac2\\.0)(?![a-z0-9])").containsMatchIn(title)) add("AAC")
             if (Regex("(?i)(?<![a-z0-9])flac(?![a-z0-9])").containsMatchIn(title)) add("FLAC")
         }
         val languages = languageAliases.filterValues { aliases ->
