@@ -124,6 +124,7 @@ private fun MediaPilotApp(initialApiKey: String, onSaveApiKey: (String) -> Unit)
                 loading = loading,
                 error = error,
                 searched = searched,
+                onTitleSelected = { selectedTitle = it },
                 onSearch = {
                     if (apiKey.isBlank()) {
                         error = "Add your TMDB API key in Settings before searching."
@@ -177,6 +178,7 @@ private fun DiscoverScreen(
     error: String?,
     searched: Boolean,
     onSearch: () -> Unit,
+    onTitleSelected: (TmdbTitle) -> Unit,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -245,7 +247,12 @@ private fun DiscoverScreen(
             item { Text("No matching titles found.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         items(results, key = { "${it.mediaType}-${it.id}" }) { title ->
-            TitleCard(title)
+            androidx.compose.material3.Card(
+                onClick = { onTitleSelected(title) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TitleCard(title)
+            }
         }
         if (!searched) {
             item {
@@ -352,5 +359,39 @@ private fun SettingsScreen(
         Text("Build " + BuildConfig.VERSION_NAME, style = MaterialTheme.typography.bodyMedium)
         Text("CI build " + BuildConfig.BUILD_NUMBER, style = MaterialTheme.typography.bodySmall)
         Text("Commit " + BuildConfig.GIT_SHA, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+
+@Composable
+private fun TitleDetailsScreen(
+    title: TmdbTitle,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxSize().padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        TextButton(onClick = onBack) { Text("Back to results") }
+        if (title.posterUrl != null) {
+            AsyncImage(
+                model = title.posterUrl,
+                contentDescription = "Poster for ${title.title}",
+                modifier = Modifier.size(width = 132.dp, height = 198.dp)
+            )
+        }
+        Text(title.title, style = MaterialTheme.typography.headlineSmall)
+        Text(
+            listOfNotNull(title.year, "★ ${"%.1f".format(title.voteAverage)}").joinToString(" · "),
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(title.overview.ifBlank { "No overview available." })
+        Text("TMDB ID: ${title.id}", style = MaterialTheme.typography.labelSmall)
+        Text(
+            "Release discovery will be connected in the next development step.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
