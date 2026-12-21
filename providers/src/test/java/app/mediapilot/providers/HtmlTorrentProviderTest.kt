@@ -1,0 +1,53 @@
+package app.mediapilot.providers
+
+import org.jsoup.Jsoup
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HtmlTorrentProviderTest {
+    private val provider = HtmlTorrentProvider(
+        id = "fixture",
+        displayName = "Fixture provider",
+        supportedMedia = setOf(MediaType.MOVIE, MediaType.TV),
+        searchUrl = { "https://example.org/search?q=" + HtmlTorrentProvider.encodeQuery(HtmlTorrentProvider.buildQueryText(it)) },
+        selectors = HtmlTorrentProvider.Selectors(
+            resultRow = ".result",
+            title = ".title",
+            magnetLink = "a.magnet",
+            size = ".size",
+            seeders = ".seeders",
+            leechers = ".leechers",
+        ),
+    )
+
+    @Test
+    fun parsesMagnetHashSizeAndPeerCounts() {
+        val html = """
+            <div class="result">
+              <span class="title">Example.Movie.2026.1080p</span>
+              <a class="magnet" href="magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Example"></a>
+              <span class="size">1.5 GiB</span>
+              <span class="seeders">42</span><span class="leechers">7</span>
+            </div>
+        """.trimIndent()
+        val result = provider.parse(Jsoup.parse(html)).single()
+        assertEquals("Example.Movie.2026.1080p", result.releaseTitle)
+        assertEquals(1_610_612_736L, result.sizeBytes)
+        assertEquals(42, result.seeders)
+        assertEquals(7, result.leechers)
+        assertEquals("0123456789abcdef0123456789abcdef01234567", result.infoHash)
+    }
+
+    @Test
+    fun ignoresRowsWithoutDownloadLink() {
+        val result = provider.parse(Jsoup.parse("""<div class="result"><span class="title">No link</span></div>"""))
+        assertTrue(result.isEmpty())
+    }
+
+    @Test
+    fun buildsSeasonEpisodeQuery() {
+        val query = MediaQuery("Sample Show", 2024, MediaType.TV, season = 2, episode = 3)
+        assertEquals("Sample Show 2024 S02 E03", HtmlTorrentProvider.buildQueryText(query))
+    }
+}
