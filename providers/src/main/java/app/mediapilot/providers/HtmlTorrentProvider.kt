@@ -102,7 +102,7 @@ class HtmlTorrentProvider(
 
     companion object {
         private const val DEFAULT_USER_AGENT = "MediaPilot/0.5 (Android; provider search)"
-        private val SIZE_REGEX = Regex("""(?i)(\\d+(?:\\.\\d+)?)\\s*(B|KB|KiB|MB|MiB|GB|GiB|TB|TiB)""")
+        private val SIZE_REGEX = Regex("""(?i)(\d+(?:\.\d+)?)\s*(B|KB|KiB|MB|MiB|GB|GiB|TB|TiB)""")
         private val INFO_HASH_REGEX = Regex("""(?i)urn:btih:([a-f0-9]{40}|[a-z2-7]{32})""")
 
         fun encodeQuery(value: String): String =
