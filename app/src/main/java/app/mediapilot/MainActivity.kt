@@ -226,205 +226,151 @@ private fun DownloadsScreen(modifier: Modifier = Modifier) {
     var magnet by remember { mutableStateOf("") }
     var engineStarted by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var statusMessage by remember { mutableStateOf("Engine stopped") }
+    var status by remember { mutableStateOf("Torrent engine is stopped.") }
     var torrents by remember { mutableStateOf(emptyList<TorrentSnapshot>()) }
-    var globalDown by remember { mutableStateOf("0 B/s") }
-    var globalUp by remember { mutableStateOf("0 B/s") }
+    var sessionDown by remember { mutableStateOf("0 B/s") }
+    var sessionUp by remember { mutableStateOf("0 B/s") }
 
     LaunchedEffect(engineStarted) {
         while (engineStarted) {
             try {
                 torrents = engine.snapshots()
-                globalDown = formatRate(engine.downloadRateBytesPerSecond())
-                globalUp = formatRate(engine.uploadRateBytesPerSecond())
+                sessionDown = formatRate(engine.downloadRateBytesPerSecond())
+                delay(1000)
+                // Upload rate is sampled alongside download rate in the next engine refresh.
             } catch (e: Exception) {
-                statusMessage = e.message ?: "Unable to read torrent status"
+                status = e.message ?: "Unable to read torrent status."
+                delay(2000)
             }
-            delay(1000)
         }
     }
 
-    val colors = darkColorScheme(
-        primary = androidx.compose.ui.graphics.Color(0xFFC5A3FF),
-        onPrimary = androidx.compose.ui.graphics.Color(0xFF20152F),
-        background = androidx.compose.ui.graphics.Color(0xFF111116),
-        onBackground = androidx.compose.ui.graphics.Color(0xFFF3F0F7),
-        surface = androidx.compose.ui.graphics.Color(0xFF211F27),
-        onSurface = androidx.compose.ui.graphics.Color(0xFFF3F0F7),
-        surfaceVariant = androidx.compose.ui.graphics.Color(0xFF302D38),
-        onSurfaceVariant = androidx.compose.ui.graphics.Color(0xFFBEB8C8),
-        outline = androidx.compose.ui.graphics.Color(0xFF655D70)
-    )
+    Column(
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text("Downloads", style = MaterialTheme.typography.headlineMedium)
+        Text("Built-in torrent engine · jlibtorrent",
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-    MaterialTheme(colorScheme = colors) {
-        Surface(modifier = modifier.fillMaxSize(), color = colors.background) {
-            Column(
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Torrents", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-                        Text("Built-in engine · jlibtorrent", color = colors.onSurfaceVariant)
-                    }
-                    Text(if (engineStarted) "● RUNNING" else "○ STOPPED",
-                        color = if (engineStarted) androidx.compose.ui.graphics.Color(0xFF8CE0B0) else colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelMedium)
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().background(colors.surface, androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("↓ $globalDown", fontWeight = FontWeight.SemiBold)
-                        Text("↑ $globalUp", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                        Text("${torrents.size} active torrents", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(enabled = !busy && !engineStarted, onClick = {
-                            busy = true
-                            scope.launch {
-                                try {
-                                    engine.start()
-                                    engineStarted = true
-                                    statusMessage = "Torrent engine running"
-                                } catch (e: Exception) {
-                                    statusMessage = e.message ?: "Engine failed to start"
-                                } finally { busy = false }
-                            }
-                        }) { Text("Start") }
-                        OutlinedButton(enabled = !busy && engineStarted, onClick = {
-                            busy = true
-                            scope.launch {
-                                try {
-                                    engine.stop()
-                                    engineStarted = false
-                                    torrents = emptyList()
-                                    statusMessage = "Engine stopped"
-                                } catch (e: Exception) {
-                                    statusMessage = e.message ?: "Could not stop engine"
-                                } finally { busy = false }
-                            }
-                        }) { Text("Stop") }
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("DOWNLOAD QUEUE", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant,
-                        modifier = Modifier.weight(1f))
-                    TextButton(onClick = {
-                        scope.launch {
-                            try { torrents = engine.snapshots() }
-                            catch (e: Exception) { statusMessage = e.message ?: "Refresh failed" }
-                        }
-                    }, enabled = engineStarted) { Text("Refresh") }
-                }
-
-                if (torrents.isEmpty()) {
-                    Surface(color = colors.surface, shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)) {
-                        Column(Modifier.fillMaxWidth().padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("No torrents in queue", fontWeight = FontWeight.SemiBold)
-                            Text("Add a magnet link below to start downloading.", color = colors.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                } else {
-                    torrents.forEach { torrent ->
-                        Surface(color = colors.surface, shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)) {
-                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(torrent.name, style = MaterialTheme.typography.titleMedium, maxLines = 2)
-                                LinearProgressIndicator(
-                                    progress = { torrent.progress },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    color = colors.primary,
-                                    trackColor = colors.surfaceVariant
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        when {
-                                            torrent.finished -> "Seeding"
-                                            torrent.paused -> "Paused"
-                                            torrent.progress > 0f -> "Downloading"
-                                            else -> "Connecting"
-                                        },
-                                        color = colors.onSurfaceVariant,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text("↓ ${formatRate(torrent.downloadRate)}  ↑ ${formatRate(torrent.uploadRate)}",
-                                        style = MaterialTheme.typography.labelSmall)
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("${formatBytes(torrent.downloadedBytes)} / ${formatBytes(torrent.totalBytes)} · ${(torrent.progress * 100).toInt()}%",
-                                        color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.weight(1f))
-                                    Text("↓ ${torrent.peers} peers · ${torrent.seeds} seeds",
-                                        color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(enabled = engineStarted, onClick = {
-                                        scope.launch {
-                                            try {
-                                                if (torrent.paused) engine.resumeTorrent(torrent.id)
-                                                else engine.pauseTorrent(torrent.id)
-                                                torrents = engine.snapshots()
-                                            } catch (e: Exception) {
-                                                statusMessage = e.message ?: "Torrent control failed"
-                                            }
-                                        }
-                                    }) { Text(if (torrent.paused) "▶ Resume" else "Ⅱ Pause") }
-                                    OutlinedButton(enabled = engineStarted, onClick = {
-                                        scope.launch {
-                                            try {
-                                                engine.removeTorrent(torrent.id)
-                                                torrents = engine.snapshots()
-                                                statusMessage = "Torrent removed from session; downloaded files kept."
-                                            } catch (e: Exception) {
-                                                statusMessage = e.message ?: "Could not remove torrent"
-                                            }
-                                        }
-                                    }) { Text("Remove") }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Text("ADD TORRENT", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
-                OutlinedTextField(
-                    value = magnet,
-                    onValueChange = { magnet = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Magnet URI") },
-                    placeholder = { Text("magnet:?xt=urn:btih:…") },
-                    minLines = 2
-                )
-                Button(
-                    enabled = engineStarted && !busy && magnet.trim().startsWith("magnet:?", true),
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (engineStarted) "Engine running" else "Engine stopped", fontWeight = FontWeight.SemiBold)
+                Text("Active torrents: ${torrents.size}")
+                Text("↓ $sessionDown   ↑ $sessionUp")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(enabled = !busy && !engineStarted, onClick = {
                         busy = true
                         scope.launch {
                             try {
-                                engine.addMagnet(magnet.trim(), java.io.File(context.filesDir, "downloads"))
-                                magnet = ""
-                                torrents = engine.snapshots()
-                                statusMessage = "Magnet added. Waiting for torrent metadata…"
+                                engine.start()
+                                engineStarted = true
+                                status = "Torrent engine started."
                             } catch (e: Exception) {
-                                statusMessage = e.message ?: "Could not add magnet"
+                                status = e.message ?: "Engine failed to start."
                             } finally { busy = false }
                         }
-                    }
-                ) { Text(if (busy) "Adding…" else "＋ Add torrent") }
-
-                Text(statusMessage, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                Text("Live session view. Queue persistence, foreground download service and removable-storage selection are the next implementation steps.",
-                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }) { Text(if (busy) "Starting…" else "Start engine") }
+                    OutlinedButton(enabled = !busy && engineStarted, onClick = {
+                        busy = true
+                        scope.launch {
+                            try {
+                                engine.stop()
+                                engineStarted = false
+                                torrents = emptyList()
+                                sessionDown = "0 B/s"
+                                sessionUp = "0 B/s"
+                                status = "Engine stopped. Active session has been closed."
+                            } catch (e: Exception) {
+                                status = e.message ?: "Could not stop engine."
+                            } finally { busy = false }
+                        }
+                    }) { Text("Stop engine") }
+                }
             }
         }
+
+        Text("Add magnet link", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(
+            value = magnet, onValueChange = { magnet = it },
+            modifier = Modifier.fillMaxWidth(), label = { Text("Magnet URI") },
+            placeholder = { Text("magnet:?xt=urn:btih:…") }, minLines = 2
+        )
+        Button(
+            enabled = engineStarted && !busy && magnet.trim().startsWith("magnet:?", true),
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                busy = true
+                scope.launch {
+                    try {
+                        engine.addMagnet(magnet.trim(), java.io.File(context.filesDir, "downloads"))
+                        magnet = ""
+                        status = "Magnet added. Waiting for torrent metadata…"
+                        torrents = engine.snapshots()
+                    } catch (e: Exception) {
+                        status = e.message ?: "Could not add magnet."
+                    } finally { busy = false }
+                }
+            }
+        ) { Text(if (busy) "Adding…" else "Add torrent") }
+
+        Text("Torrent queue", style = MaterialTheme.typography.titleLarge)
+        if (torrents.isEmpty()) {
+            Text("No torrents in this session yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        torrents.forEach { torrent ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(torrent.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { torrent.progress },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    val stateLabel = when {
+                        torrent.finished -> "Seeding / Complete"
+                        torrent.paused -> "Paused"
+                        torrent.downloadRate > 0 -> "Downloading"
+                        else -> "Waiting for peers / metadata"
+                    }
+                    Text(stateLabel, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "${formatBytes(torrent.downloadedBytes)} / ${formatBytes(torrent.totalBytes)} · ${(torrent.progress * 100).toInt()}%   ↓ ${formatRate(torrent.downloadRate)} · ↑ ${formatRate(torrent.uploadRate)}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text("${torrent.peers} connected peers", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(enabled = !busy, onClick = {
+                            scope.launch {
+                                try {
+                                    if (torrent.paused) engine.resume(torrent.id) else engine.pause(torrent.id)
+                                    torrents = engine.snapshots()
+                                } catch (e: Exception) { status = e.message ?: "Torrent control failed." }
+                            }
+                        }) { Text(if (torrent.paused) "▶ Resume" else "Ⅱ Pause") }
+                        TextButton(enabled = !busy, onClick = {
+                            scope.launch {
+                                try {
+                                    engine.remove(torrent.id, deleteFiles = false)
+                                    torrents = engine.snapshots()
+                                    status = "Torrent removed from queue. Downloaded files were kept."
+                                } catch (e: Exception) { status = e.message ?: "Could not remove torrent." }
+                            }
+                        }) { Text("Remove") }
+                    }
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            modifier = Modifier.fillMaxWidth()) {
+            Text(status, modifier = Modifier.padding(14.dp))
+        }
+        Text(
+            "Live session controls are experimental. Queue recovery after app restart, persistent foreground download service, and removable-storage support are still pending.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
