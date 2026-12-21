@@ -74,6 +74,7 @@ class MainActivity : ComponentActivity() {
                     MediaPilotApp(
                         initialApiKey = prefs.getString("tmdb_api_key", "") ?: "",
                         webToken = webToken,
+                        initialWebRunning = prefs.getBoolean(MediaPilotWebService.RUNNING_PREF, false),
                         onStartWeb = {
                             if (android.os.Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 8787)
@@ -98,6 +99,7 @@ class MainActivity : ComponentActivity() {
 private fun MediaPilotApp(
     initialApiKey: String,
     webToken: String,
+    initialWebRunning: Boolean,
     onStartWeb: () -> Unit,
     onStopWeb: () -> Unit,
     onSaveApiKey: (String) -> Unit
@@ -106,7 +108,7 @@ private fun MediaPilotApp(
     var query by remember { mutableStateOf("") }
     var mediaType by remember { mutableStateOf(MediaType.MOVIE) }
     var apiKey by remember { mutableStateOf(initialApiKey) }
-    var webRunning by remember { mutableStateOf(false) }
+    var webRunning by remember { mutableStateOf(initialWebRunning) }
     var results by remember { mutableStateOf(emptyList<TmdbTitle>()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
