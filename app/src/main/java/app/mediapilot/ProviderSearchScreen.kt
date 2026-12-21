@@ -21,12 +21,14 @@ private val audioLanguages = listOf(
 
 @Composable
 fun ProviderSearchScreen(title: TmdbTitle, onBack: () -> Unit, modifier: Modifier = Modifier) {
-    val providers = remember { listOf(YtsApiProvider(), PirateBayApiProvider()) + PublicHtmlProviders.providers() }
+    val providers = remember { listOf(YtsApiProvider(), KnabenApiProvider(), PirateBayApiProvider()) + PublicHtmlProviders.providers() }
     val coordinator = remember { ProviderSearchCoordinator(providers) }
     val results = remember { mutableStateListOf<ProviderResult>() }
     val statuses = remember { mutableStateListOf<String>() }
     var selectedResolution by remember { mutableStateOf("1080p") }
     var selectedLanguage by remember { mutableStateOf("English") }
+    var seasonText by remember { mutableStateOf("") }
+    var episodeText by remember { mutableStateOf("") }
     var resolutionMenu by remember { mutableStateOf(false) }
     var languageMenu by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
@@ -84,11 +86,18 @@ fun ProviderSearchScreen(title: TmdbTitle, onBack: () -> Unit, modifier: Modifie
             }
         }
 
+        if (mediaType == ProviderMediaType.TV) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(value = seasonText, onValueChange = { seasonText = it.filter(Char::isDigit).take(2) }, label = { Text("Season (optional)") }, modifier = Modifier.weight(1f), singleLine = true)
+                OutlinedTextField(value = episodeText, onValueChange = { episodeText = it.filter(Char::isDigit).take(3) }, label = { Text("Episode (optional)") }, modifier = Modifier.weight(1f), singleLine = true)
+            }
+        }
+
         Button(onClick = {
             results.clear(); statuses.clear(); error = null; searching = true; finished = false
             scope.launch {
                 try {
-                    val query = MediaQuery(title.title, title.year?.toIntOrNull(), mediaType)
+                    val query = MediaQuery(title.title, title.year?.toIntOrNull(), mediaType, seasonText.toIntOrNull(), episodeText.toIntOrNull())
                     coordinator.search(query).collect { event ->
                         when (event) {
                             is ProviderSearchEvent.Results -> results.addAll(event.results)
