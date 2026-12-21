@@ -9,10 +9,8 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
 /**
- * Configurable adapter for providers whose public search results are HTML.
- *
- * Provider-specific URLs and selectors must be supplied by an audited source
- * definition; this class deliberately contains no hard-coded indexer domains.
+ * Configurable adapter for public HTML torrent providers.
+ * Supports direct links in search rows and two-stage details-page links.
  */
 class HtmlTorrentProvider(
     override val id: String,
@@ -32,6 +30,9 @@ class HtmlTorrentProvider(
         val size: String? = null,
         val seeders: String? = null,
         val leechers: String? = null,
+        val detailsLink: String? = null,
+        val detailMagnetLink: String = "a[href^=magnet:]",
+        val detailTorrentLink: String? = null,
     )
 
     init {
@@ -45,54 +46,80 @@ class HtmlTorrentProvider(
         require(query.mediaType in supportedMedia) { "$displayName does not support ${query.mediaType}" }
         val url = searchUrl(query)
         require(url.startsWith("https://")) { "Provider search URL must use HTTPS" }
-        val document = withContext(Dispatchers.IO) {
-            Jsoup.connect(url)
-                .userAgent(userAgent)
-                .timeout(connectTimeoutMillis)
-                .get()
+        val document = fetchDocument(url)
+        val results = mutableListOf<ProviderResult>()
+        // Sequential detail lookups are intentionally conservative for public indexers.
+        for (row in document.select(selectors.resultRow)) {
+            val direct = parseRow(row)
+            if (direct != null) {
+                results += direct
+                continue
+            }
+            val detailSelector = selectors.detailsLink ?: continue
+            val detailUrl = row.selectFirst(detailSelector)?.absUrl("href")
+                ?.takeIf { it.startsWith("https://") } ?: continue
+            parseDetails(row, fetchDocument(detailUrl))?.let(results::add)
         }
-        if (CloudflareChallengeDetector.isChallenge(document)) {
-            throw CloudflareChallengeException(displayName)
-        }
-        return parse(document)
+        return results
     }
 
-    /** Kept public so selector mappings can be verified against saved HTML fixtures. */
+    /** Parses rows with a download link already present in the search result. */
     fun parse(document: Document): List<ProviderResult> =
-        document.select(selectors.resultRow).mapNotNull { row -> parseRow(row) }
+        document.select(selectors.resultRow).mapNotNull(::parseRow)
+
+    /** Parses a search row using its fetched release/details page. */
+    fun parseDetails(row: Element, details: Document): ProviderResult? {
+        val title = row.selectFirst(selectors.title)?.text()?.trim().orEmpty()
+        if (title.isBlank()) return null
+        val magnet = details.selectFirst(selectors.detailMagnetLink)
+            ?.attr("href")?.takeIf { it.startsWith("magnet:?") }
+        val torrent = selectors.detailTorrentLink
+            ?.let { details.selectFirst(it)?.absUrl("href") }
+            ?.takeIf { it.startsWith("https://") }
+        if (magnet == null && torrent == null) return null
+        return buildResult(row, title, magnet, torrent)
+    }
 
     private fun parseRow(row: Element): ProviderResult? {
         val title = row.selectFirst(selectors.title)?.text()?.trim().orEmpty()
         if (title.isBlank()) return null
-
         val magnet = selectors.magnetLink.takeIf { it.isNotBlank() }
             ?.let { row.selectFirst(it)?.attr("href") }
             ?.takeIf { it.startsWith("magnet:?") }
-
         val torrent = selectors.torrentLink
             ?.let { row.selectFirst(it)?.absUrl("href") }
             ?.takeIf { it.startsWith("https://") }
-
         if (magnet == null && torrent == null) return null
+        return buildResult(row, title, magnet, torrent)
+    }
 
-        val hash = magnet?.let(INFO_HASH_REGEX::find)?.groupValues?.getOrNull(1)?.lowercase()
-        return ProviderResult(
+    private fun buildResult(row: Element, title: String, magnet: String?, torrent: String?) =
+        ProviderResult(
             providerId = id,
             releaseTitle = title,
             magnetUri = magnet,
             torrentUrl = torrent,
-            infoHash = hash,
+            infoHash = magnet?.let(INFO_HASH_REGEX::find)?.groupValues?.getOrNull(1)?.lowercase(),
             sizeBytes = selectors.size?.let { row.selectFirst(it)?.text()?.let(::parseSize) },
-            seeders = selectors.seeders?.let { row.selectFirst(it)?.text()?.toIntOrNull()?.coerceAtLeast(0) },
-            leechers = selectors.leechers?.let { row.selectFirst(it)?.text()?.toIntOrNull()?.coerceAtLeast(0) },
+            seeders = selectors.seeders?.let { row.selectFirst(it)?.text()?.let(::parseCount) },
+            leechers = selectors.leechers?.let { row.selectFirst(it)?.text()?.let(::parseCount) },
         )
+
+    private suspend fun fetchDocument(url: String): Document = withContext(Dispatchers.IO) {
+        val document = Jsoup.connect(url).userAgent(userAgent).timeout(connectTimeoutMillis).get()
+        if (CloudflareChallengeDetector.isChallenge(document)) {
+            throw CloudflareChallengeException(displayName)
+        }
+        document
     }
+
+    private fun parseCount(raw: String): Int? =
+        raw.replace(",", "").trim().takeWhile(Char::isDigit).toIntOrNull()?.coerceAtLeast(0)
 
     private fun parseSize(raw: String): Long? {
         val match = SIZE_REGEX.find(raw.trim()) ?: return null
         val amount = match.groupValues[1].toDoubleOrNull() ?: return null
-        val unit = match.groupValues[2].uppercase()
-        val multiplier = when (unit) {
+        val multiplier = when (match.groupValues[2].uppercase()) {
             "B" -> 1.0
             "KB", "KIB" -> 1024.0
             "MB", "MIB" -> 1024.0 * 1024
