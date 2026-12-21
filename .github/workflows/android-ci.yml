@@ -33,12 +33,14 @@ jobs:
       - name: Build debug APK
         run: gradle assembleDebug -PbuildNumber=${{ github.run_number }} -PgitSha=${{ github.sha }}
       - name: Name APK with traceable build identity
+        id: build_identity
         shell: bash
         run: |
           VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           SHORT_SHA="${GITHUB_SHA::12}"
           mkdir -p artifacts
           cp app/build/outputs/apk/debug/*.apk "artifacts/MediaPilot-v${VERSION}-build${GITHUB_RUN_NUMBER}-${SHORT_SHA}-debug.apk"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "### MediaPilot build" >> "$GITHUB_STEP_SUMMARY"
           echo "- Version: ${VERSION}" >> "$GITHUB_STEP_SUMMARY"
           echo "- CI build: ${GITHUB_RUN_NUMBER}" >> "$GITHUB_STEP_SUMMARY"
@@ -46,6 +48,6 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: MediaPilot-v0.1.0-build${{ github.run_number }}-${{ github.sha }}
+          name: MediaPilot-v${{ steps.build_identity.outputs.version }}-build${{ github.run_number }}-${{ github.sha }}
           path: artifacts/*.apk
           if-no-files-found: error
