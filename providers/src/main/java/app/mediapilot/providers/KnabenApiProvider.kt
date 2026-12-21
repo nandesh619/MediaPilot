@@ -51,11 +51,11 @@ class KnabenApiProvider(
         return buildList {
             for (i in 0 until hits.length()) {
                 val item = hits.optJSONObject(i) ?: continue
-                val title = item.optString("title").trim()
-                val magnet = item.optString("magnetUrl").trim()
+                val title = (item.optString("title") ?: "").trim()
+                val magnet = (item.optString("magnetUrl") ?: "").trim()
                 if (title.isBlank() || !magnet.startsWith("magnet:?", ignoreCase = true)) continue
-                val hash = item.optString("hash")
-                    .ifBlank { extractHash(magnet) }
+                val hash = (item.optString("hash") ?: "")
+                    .ifBlank { extractHash(magnet).orEmpty() }
                     .takeIf { it.matches(Regex("(?i)^[a-f0-9]{40}$")) }
                 add(
                     ProviderResult(
