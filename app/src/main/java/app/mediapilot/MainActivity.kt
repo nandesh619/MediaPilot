@@ -13,6 +13,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import app.mediapilot.torrent.TorrentSnapshot
+import app.mediapilot.torrent.MediaPilotTorrentEngineProvider
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.darkColorScheme
@@ -221,7 +222,7 @@ private fun MediaPilotApp(
 @Composable
 private fun DownloadsScreen(modifier: Modifier = Modifier) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val engine = remember { MediaPilotTorrentEngine() }
+    val engine = remember { MediaPilotTorrentEngineProvider.instance }
     val scope = rememberCoroutineScope()
     var magnet by remember { mutableStateOf("") }
     var engineStarted by remember { mutableStateOf(false) }
@@ -236,8 +237,8 @@ private fun DownloadsScreen(modifier: Modifier = Modifier) {
             try {
                 torrents = engine.snapshots()
                 sessionDown = formatRate(engine.downloadRateBytesPerSecond())
+                sessionUp = formatRate(engine.uploadRateBytesPerSecond())
                 delay(1000)
-                // Upload rate is sampled alongside download rate in the next engine refresh.
             } catch (e: Exception) {
                 status = e.message ?: "Unable to read torrent status."
                 delay(2000)
