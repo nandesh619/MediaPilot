@@ -2,6 +2,7 @@ package app.mediapilot.torrent
 
 import com.frostwire.jlibtorrent.SessionManager
 import com.frostwire.jlibtorrent.TorrentFlags
+import com.frostwire.jlibtorrent.SessionHandle
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -74,7 +75,7 @@ class MediaPilotTorrentEngine(
 
     suspend fun remove(id: String, deleteFiles: Boolean = false) = withContext(Dispatchers.IO) {
         val handle = findHandle(id) ?: return@withContext
-        if (deleteFiles) session.remove(handle, com.frostwire.jlibtorrent.RemoveFlags.DELETE_FILES)
+        if (deleteFiles) session.remove(handle, SessionHandle.DELETE_FILES)
         else session.remove(handle)
     }
 
