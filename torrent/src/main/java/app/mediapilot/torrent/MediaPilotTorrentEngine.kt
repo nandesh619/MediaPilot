@@ -47,7 +47,7 @@ class MediaPilotTorrentEngine(
         session.torrentHandles.mapNotNull { handle ->
             try {
                 if (!handle.isValid) return@mapNotNull null
-                val s = handle.status()
+                val s = handle.status(com.frostwire.jlibtorrent.TorrentHandle.QUERY_NAME)
                 val name = s.name().takeIf { it.isNotBlank() } ?: "Fetching torrent metadata…"
                 TorrentSnapshot(
                     id = handle.infoHash().toHex(),
@@ -90,6 +90,10 @@ class MediaPilotTorrentEngine(
         if (started) session.downloadRate() else 0L
     }
 
+    suspend fun uploadRateBytesPerSecond(): Long = withContext(Dispatchers.IO) {
+        if (started) session.uploadRate() else 0L
+    }
+
     suspend fun stop() = withContext(Dispatchers.IO) {
         if (started) {
             session.stop()
@@ -98,4 +102,8 @@ class MediaPilotTorrentEngine(
     }
 
     fun isStarted(): Boolean = started
+}
+
+object MediaPilotTorrentEngineProvider {
+    val instance: MediaPilotTorrentEngine by lazy { MediaPilotTorrentEngine() }
 }
