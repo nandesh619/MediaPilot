@@ -61,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import app.mediapilot.tmdb.TmdbClient
@@ -80,8 +81,16 @@ class MainActivity : ComponentActivity() {
                 prefs.edit().putString(MediaPilotWebService.TOKEN_PREF, it).apply()
             }
         setContent {
-            MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = Color(0xFFC8F29B), onPrimary = Color(0xFF17243A),
+                    secondary = Color(0xFF35C5DE), tertiary = Color(0xFFD6BDE8),
+                    background = Color(0xFF17263F), surface = Color(0xFF1D2E4B),
+                    surfaceVariant = Color(0xFF263957), onSurface = Color(0xFFF2F5FA),
+                    onSurfaceVariant = Color(0xFFAFBCD0), error = Color(0xFFFF8B8B)
+                )
+            ) {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     MediaPilotApp(
                         initialApiKey = prefs.getString("tmdb_api_key", "") ?: "",
                         webToken = webToken,
@@ -143,6 +152,7 @@ private fun MediaPilotApp(
     val tmdbClient = remember { TmdbClient() }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(title = {
                 Column {
@@ -156,7 +166,7 @@ private fun MediaPilotApp(
             })
         },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = Color(0xFF1D2E4B)) {
                 listOf("Discover", "Downloads", "Settings").forEachIndexed { index, label ->
                     NavigationBarItem(
                         selected = selectedTab == index,
@@ -287,10 +297,10 @@ private fun DownloadsScreen(engine: MediaPilotTorrentEngine, modifier: Modifier 
     }
 
     Column(
-        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Downloads", style = MaterialTheme.typography.headlineMedium)
+        Text("Downloads", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         Text("Built-in torrent engine · jlibtorrent",
             color = MaterialTheme.colorScheme.onSurfaceVariant)
 
@@ -355,18 +365,26 @@ private fun DownloadsScreen(engine: MediaPilotTorrentEngine, modifier: Modifier 
             }
         ) { Text(if (busy) "Adding…" else "Add torrent") }
 
-        Text("Torrent queue", style = MaterialTheme.typography.titleLarge)
+        Text("Queue", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         if (torrents.isEmpty()) {
             Text("No torrents in this session yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         torrents.forEach { torrent ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text(torrent.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
-                    androidx.compose.material3.LinearProgressIndicator(
-                        progress = { torrent.progress },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+            val torrentCardColor = when (torrent.state) {
+                app.mediapilot.torrent.TorrentState.FINISHED,
+                app.mediapilot.torrent.TorrentState.SEEDING -> Color(0xFFC8F29B)
+                app.mediapilot.torrent.TorrentState.ERROR,
+                app.mediapilot.torrent.TorrentState.STALLED -> Color(0xFF35C5DE)
+                app.mediapilot.torrent.TorrentState.DOWNLOADING -> Color(0xFFD6BDE8)
+                else -> Color(0xFFB8D9E8)
+            }
+            Card(modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = torrentCardColor, contentColor = Color(0xFF14233A))) {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(torrent.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        androidx.compose.material3.LinearProgressIndicator(progress = { torrent.progress }, modifier = Modifier.weight(1f), color = Color(0xFF263957), trackColor = Color(0x55263957))
+                        Text("\${(torrent.progress * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    }
                     val stateLabel = when (torrent.state) {
                         app.mediapilot.torrent.TorrentState.ERROR -> "Error"
                         app.mediapilot.torrent.TorrentState.USER_PAUSED -> "Paused"
@@ -384,7 +402,7 @@ private fun DownloadsScreen(engine: MediaPilotTorrentEngine, modifier: Modifier 
                         style = MaterialTheme.typography.bodySmall
                     )
                     Text("${torrent.peers} connected peers", style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        color = Color(0xFF34445D))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(enabled = !busy, onClick = {
                             scope.launch {
@@ -475,12 +493,12 @@ private fun DiscoverScreen(
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
-        modifier = modifier.fillMaxSize().padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        modifier = modifier.fillMaxSize().padding(horizontal = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
             Spacer(Modifier.height(8.dp))
-            Text("Find something to watch", style = MaterialTheme.typography.headlineMedium)
+            Text("Discover", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             Text(
                 "Search TMDB for movies and TV shows.",
                 style = MaterialTheme.typography.bodyMedium,
