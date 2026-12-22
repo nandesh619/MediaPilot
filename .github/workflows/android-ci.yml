@@ -29,7 +29,6 @@ jobs:
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - name: Configure persistent APK signing
-        if: ${{ secrets.MEDIAPILOT_KEYSTORE_BASE64 != '' }}
         env:
           KEYSTORE_BASE64: ${{ secrets.MEDIAPILOT_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.MEDIAPILOT_KEYSTORE_PASSWORD }}
@@ -37,6 +36,10 @@ jobs:
           KEY_PASSWORD: ${{ secrets.MEDIAPILOT_KEY_PASSWORD }}
         shell: bash
         run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "No persistent signing secrets configured; using temporary debug signing."
+            exit 0
+          fi
           test -n "$KEYSTORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD"
           mkdir -p "$RUNNER_TEMP/mediapilot-signing"
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/mediapilot-signing/release.jks"
