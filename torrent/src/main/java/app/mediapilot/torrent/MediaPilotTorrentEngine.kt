@@ -1,5 +1,6 @@
 package app.mediapilot.torrent
 
+import com.frostwire.jlibtorrent.AddTorrentParams
 import com.frostwire.jlibtorrent.SessionManager
 import com.frostwire.jlibtorrent.SessionHandle
 import com.frostwire.jlibtorrent.TorrentFlags
@@ -43,6 +44,7 @@ class MediaPilotTorrentEngine(
 ) {
     private val sessionMutex = Mutex()
     @Volatile private var started = false
+    private val restoreFailures = mutableMapOf<String, String>()
 
     suspend fun start() = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
@@ -50,23 +52,35 @@ class MediaPilotTorrentEngine(
                 session.start()
                 started = true
                 queueStore.load().forEach { entry ->
-                    val alreadyActive = session.torrentHandles.any {
-                        it.infoHash().toHex().equals(entry.id, true)
-                    }
-                    if (!alreadyActive) {
-                        val directory = File(entry.saveDirectory)
-                        if (!directory.exists() && !directory.mkdirs()) {
-                            error("Unable to restore download directory: $directory")
+                    try {
+                        // libtorrent parses hex/base32 btih and btmh topics and supplies its
+                        // canonical best hash (including the v2 identity for hybrid magnets).
+                        val canonicalId = canonicalTorrentId(entry.magnetUri)
+                        if (!entry.id.equals(canonicalId, ignoreCase = true)) {
+                            queueStore.remove(entry.id)
+                            queueStore.upsert(entry.copy(id = canonicalId))
                         }
-                        session.download(entry.magnetUri, directory, TorrentFlags.AUTO_MANAGED)
+                        val alreadyActive = session.torrentHandles.any {
+                            it.infoHash().toHex().equals(canonicalId, true)
+                        }
+                        if (!alreadyActive) {
+                            val directory = File(entry.saveDirectory)
+                            if (!directory.exists() && !directory.mkdirs()) {
+                                error("Unable to restore download directory: $directory")
+                            }
+                            session.download(entry.magnetUri, directory, TorrentFlags.AUTO_MANAGED)
+                        }
                         if (entry.paused) {
                             session.torrentHandles.firstOrNull {
-                                it.infoHash().toHex().equals(entry.id, true)
+                                it.infoHash().toHex().equals(canonicalId, true)
                             }?.let { restored ->
                                 restored.unsetFlags(TorrentFlags.AUTO_MANAGED)
                                 restored.pause()
                             }
                         }
+                        restoreFailures.remove(canonicalId)
+                    } catch (failure: Throwable) {
+                        restoreFailures[entry.id] = failure.message ?: failure.javaClass.simpleName
                     }
                 }
             }
@@ -81,16 +95,14 @@ class MediaPilotTorrentEngine(
         sessionMutex.withLock {
             check(started) { "Torrent engine is not started" }
             require(magnetUri.startsWith("magnet:?", ignoreCase = true)) { "Invalid magnet URI" }
-            val torrentId = torrentDirectoryId(magnetUri)
+            val torrentId = canonicalTorrentId(magnetUri)
             val torrentDirectory = File(saveDirectory, torrentId)
             if (!torrentDirectory.exists() && !torrentDirectory.mkdirs()) {
                 error("Unable to create download directory: $torrentDirectory")
             }
             require(torrentDirectory.isDirectory) { "Download path is not a directory" }
             session.download(magnetUri, torrentDirectory, TorrentFlags.AUTO_MANAGED)
-            val actualId = session.torrentHandles.firstOrNull {
-                it.infoHash().toHex().equals(torrentId, true)
-            }?.infoHash()?.toHex() ?: torrentId
+            val actualId = torrentId
             queueStore.upsert(
                 TorrentQueueEntry(
                     id = actualId,
@@ -199,17 +211,12 @@ class MediaPilotTorrentEngine(
 
     fun isStarted(): Boolean = started
 
-    private fun torrentDirectoryId(magnetUri: String): String {
-        val exactTopic = Regex("(?:^|&)xt=urn:btih:([^&]+)", RegexOption.IGNORE_CASE)
-            .find(magnetUri.substringAfter("?", ""))
-            ?.groupValues?.getOrNull(1)
-            ?: Regex("(?:^|&)xt=urn:btmh:([^&]+)", RegexOption.IGNORE_CASE)
-                .find(magnetUri.substringAfter("?", ""))
-                ?.groupValues?.getOrNull(1)
-        val safeTopic = exactTopic?.lowercase()?.filter { it.isLetterOrDigit() }
-        if (!safeTopic.isNullOrBlank()) return safeTopic
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest(magnetUri.trim().toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }
+    private fun canonicalTorrentId(magnetUri: String): String {
+        require(magnetUri.startsWith("magnet:?", ignoreCase = true)) { "Invalid magnet URI" }
+        val parsed = AddTorrentParams.parseMagnetUri(magnetUri)
+        val bestHash = parsed.getInfoHashes().getBest()
+        val canonical = bestHash.toHex()
+        require(canonical.isNotBlank()) { "Magnet does not contain a supported info hash" }
+        return canonical.lowercase()
     }
 }
