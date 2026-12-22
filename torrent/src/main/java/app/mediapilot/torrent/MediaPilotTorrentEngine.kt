@@ -1,11 +1,20 @@
 package app.mediapilot.torrent
 
+import com.frostwire.jlibtorrent.AddTorrentParams
 import com.frostwire.jlibtorrent.SessionManager
 import com.frostwire.jlibtorrent.SessionHandle
 import com.frostwire.jlibtorrent.TorrentFlags
 import com.frostwire.jlibtorrent.TorrentHandle
+import com.frostwire.jlibtorrent.alerts.Alert
+import com.frostwire.jlibtorrent.alerts.AlertListener
+import com.frostwire.jlibtorrent.alerts.AlertType
+import com.frostwire.jlibtorrent.alerts.SaveResumeDataAlert
+import com.frostwire.jlibtorrent.alerts.SaveResumeDataFailedAlert
 import java.io.File
 import java.security.MessageDigest
+import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -36,13 +45,43 @@ class MediaPilotTorrentEngine(
 ) {
     private val sessionMutex = Mutex()
     @Volatile private var started = false
+    private val pendingResumeSaves = java.util.concurrent.ConcurrentHashMap<String, CountDownLatch>()
+
+    private val resumeDataListener = object : AlertListener {
+        override fun types(): IntArray = intArrayOf(
+            AlertType.SAVE_RESUME_DATA.swig(),
+            AlertType.SAVE_RESUME_DATA_FAILED.swig()
+        )
+
+        override fun alert(alert: Alert<*>) {
+            when (alert) {
+                is SaveResumeDataAlert -> {
+                    runCatching {
+                        val id = alert.handle().infoHash().toHex()
+                        val encoded = Base64.getEncoder().encodeToString(
+                            AddTorrentParams.writeResumeData(alert.params()).bencode()
+                        )
+                        queueStore.load().firstOrNull { it.id.equals(id, true) }?.let { entry ->
+                            queueStore.upsert(entry.copy(resumeDataBase64 = encoded))
+                        }
+                    }
+                    pendingResumeSaves.remove(runCatching { alert.handle().infoHash().toHex() }.getOrNull())?.countDown()
+                }
+                is SaveResumeDataFailedAlert -> {
+                    val id = runCatching { alert.handle().infoHash().toHex() }.getOrNull()
+                    if (id != null) pendingResumeSaves.remove(id)?.countDown()
+                }
+            }
+        }
+    }
 
     suspend fun start() = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             if (!started) {
-                session.start()
-                started = true
+                session.addListener(resumeDataListener)
                 try {
+                    session.start()
+                    started = true
                     queueStore.load().forEach { entry ->
                         val alreadyActive = session.torrentHandles.any {
                             it.isValid && it.infoHash().toHex().equals(entry.id, true)
@@ -52,7 +91,32 @@ class MediaPilotTorrentEngine(
                             if (!directory.exists() && !directory.mkdirs()) {
                                 error("Unable to restore download directory: $directory")
                             }
-                            session.download(entry.magnetUri, directory, TorrentFlags.AUTO_MANAGED)
+                            var restoredFromFastResume = false
+                            val resumeBytes = entry.resumeDataBase64?.let {
+                                runCatching { Base64.getDecoder().decode(it) }.getOrNull()
+                            }
+                            if (resumeBytes != null) {
+                                runCatching {
+                                    val params = AddTorrentParams.readResumeData(resumeBytes)
+                                    val torrentInfo = params.torrentInfo()
+                                    if (torrentInfo != null && torrentInfo.isValid) {
+                                        val resumeFile = File(directory, ".mediapilot-${entry.id}.fastresume.tmp")
+                                        try {
+                                            resumeFile.writeBytes(resumeBytes)
+                                            session.download(
+                                                torrentInfo, directory, resumeFile, null, null,
+                                                TorrentFlags.AUTO_MANAGED
+                                            )
+                                            restoredFromFastResume = true
+                                        } finally {
+                                            resumeFile.delete()
+                                        }
+                                    }
+                                }
+                            }
+                            if (!restoredFromFastResume) {
+                                session.download(entry.magnetUri, directory, TorrentFlags.AUTO_MANAGED)
+                            }
                             val restoreDeadline = System.nanoTime() + 15_000_000_000L
                             var restored: TorrentHandle? = null
                             while (restored == null && System.nanoTime() < restoreDeadline) {
@@ -72,6 +136,7 @@ class MediaPilotTorrentEngine(
                     }
                 } catch (error: Exception) {
                     runCatching { session.stop() }
+                    session.removeListener(resumeDataListener)
                     started = false
                     throw error
                 }
@@ -201,7 +266,23 @@ class MediaPilotTorrentEngine(
     suspend fun stop() = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             if (started) {
+                val handles = session.torrentHandles.filter { it.isValid }
+                val waiters = handles.associate { handle ->
+                    handle.infoHash().toHex() to CountDownLatch(1)
+                }
+                pendingResumeSaves.putAll(waiters)
+                handles.forEach { handle ->
+                    runCatching { handle.saveResumeData(TorrentHandle.FLUSH_DISK_CACHE) }
+                        .onFailure { pendingResumeSaves.remove(handle.infoHash().toHex())?.countDown() }
+                }
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
+                waiters.values.forEach { latch ->
+                    val remaining = deadline - System.nanoTime()
+                    if (remaining > 0) runCatching { latch.await(remaining, TimeUnit.NANOSECONDS) }
+                }
+                pendingResumeSaves.clear()
                 session.stop()
+                session.removeListener(resumeDataListener)
                 started = false
             }
         }
