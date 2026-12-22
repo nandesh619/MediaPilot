@@ -28,20 +28,8 @@ jobs:
           packages: platform-tools
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - name: Verify persistent signing secrets
-        shell: bash
-        env:
-          KEYSTORE_BASE64: ${{ secrets.MEDIAPILOT_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.MEDIAPILOT_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.MEDIAPILOT_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.MEDIAPILOT_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          test -n "$KEYSTORE_BASE64" || { echo "::error::Missing MEDIAPILOT_KEYSTORE_BASE64"; exit 1; }
-          test -n "$STORE_PASSWORD" || { echo "::error::Missing MEDIAPILOT_KEYSTORE_PASSWORD"; exit 1; }
-          test -n "$KEY_ALIAS" || { echo "::error::Missing MEDIAPILOT_KEY_ALIAS"; exit 1; }
-          test -n "$KEY_PASSWORD" || { echo "::error::Missing MEDIAPILOT_KEY_PASSWORD"; exit 1; }
-      - name: Prepare persistent signing key
+      - name: Prepare persistent signing key (optional)
+        id: signing
         shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.MEDIAPILOT_KEYSTORE_BASE64 }}
@@ -50,12 +38,32 @@ jobs:
         run: |
           set -euo pipefail
           SIGNING_DIR="$RUNNER_TEMP/mediapilot-signing"
-          mkdir -p "$SIGNING_DIR"
           KEYSTORE_PATH="$SIGNING_DIR/mediapilot-upload.jks"
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          mkdir -p "$SIGNING_DIR"
+
+          if [[ -z "$KEYSTORE_BASE64" || -z "$STORE_PASSWORD" || -z "$KEY_ALIAS" ]]; then
+            echo "::warning::Persistent signing secrets are incomplete; using the standard Android debug key for this CI build."
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH" 2>/dev/null; then
+            rm -f "$KEYSTORE_PATH"
+            echo "::warning::MEDIAPILOT_KEYSTORE_BASE64 is not valid Base64; using the standard Android debug key."
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           chmod 600 "$KEYSTORE_PATH"
-          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+          if ! keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null 2>&1; then
+            rm -f "$KEYSTORE_PATH"
+            echo "::warning::The keystore, store password, or alias could not be validated; using the standard Android debug key."
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           echo "MEDIAPILOT_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo "mode=persistent" >> "$GITHUB_OUTPUT"
       - name: Run unit tests
         run: gradle testDebugUnitTest
       - name: Build debug APK
@@ -67,6 +75,8 @@ jobs:
       - name: Name APK with traceable build identity
         id: build_identity
         shell: bash
+        env:
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
         run: |
           VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           SHORT_SHA="${GITHUB_SHA::12}"
@@ -77,7 +87,7 @@ jobs:
           echo "- Version: ${VERSION}" >> "$GITHUB_STEP_SUMMARY"
           echo "- CI build: ${GITHUB_RUN_NUMBER}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Commit: ${GITHUB_SHA}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Signing: persistent MediaPilot CI key" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Signing: ${SIGNING_MODE:-debug}" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
