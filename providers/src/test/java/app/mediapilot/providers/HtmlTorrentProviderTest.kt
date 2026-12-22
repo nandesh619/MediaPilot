@@ -40,6 +40,36 @@ class HtmlTorrentProviderTest {
     }
 
     @Test
+    fun rejectsUnrecognisedEmptySearchPage() {
+        val document = Jsoup.parse("<html><body><p>Unexpected response</p></body></html>")
+        try {
+            provider.validateSearchResponse(document)
+            throw AssertionError("Expected response validation failure")
+        } catch (expected: ProviderResponseValidationException) {
+            assertTrue(expected.message.orEmpty().contains("unrecognised"))
+        }
+    }
+
+    @Test
+    fun acceptsExplicitEmptyResultsMarker() {
+        val emptyProvider = HtmlTorrentProvider(
+            id = "empty-check",
+            displayName = "Empty check",
+            supportedMedia = setOf(MediaType.MOVIE),
+            searchUrl = { "https://example.org/search" },
+            selectors = HtmlTorrentProvider.Selectors(
+                resultRow = ".result",
+                title = ".title",
+                magnetLink = "a.magnet",
+                emptyResultsMarker = ".no-results",
+            ),
+        )
+        val document = Jsoup.parse("<div class='no-results'>No matching releases</div>")
+        emptyProvider.validateSearchResponse(document)
+        assertTrue(emptyProvider.parse(document).isEmpty())
+    }
+
+    @Test
     fun ignoresRowsWithoutDownloadLink() {
         val result = provider.parse(Jsoup.parse("""<div class="result"><span class="title">No link</span></div>"""))
         assertTrue(result.isEmpty())
