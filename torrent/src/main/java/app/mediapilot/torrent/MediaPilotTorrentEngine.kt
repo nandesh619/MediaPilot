@@ -206,7 +206,3 @@ class MediaPilotTorrentEngine(
         return digest.joinToString("") { "%02x".format(it) }
     }
 }
-
-object MediaPilotTorrentEngineProvider {
-    val instance: MediaPilotTorrentEngine by lazy { MediaPilotTorrentEngine() }
-}
