@@ -50,6 +50,32 @@ class TorrentQueueStoreTest {
         assertFalse(file.readText().contains("magnet:?"))
     }
 
+    @Test fun malformedQueueCountFailsLoudlyInsteadOfLookingEmpty() {
+        val file = File(temporaryFolder.root, "queue.properties")
+        file.writeText("torrent.0.id=abc123\\n")
+        try {
+            TorrentQueueStore(file).load()
+            fail("Expected malformed queue to be rejected")
+        } catch (expected: IllegalStateException) {
+            assertTrue(expected.message.orEmpty().contains("count"))
+        }
+    }
+
+    @Test fun recoversCommittedTempWhenPrimaryQueueIsMissing() {
+        val file = File(temporaryFolder.root, "queue.properties")
+        val temp = File(temporaryFolder.root, "queue.properties.tmp")
+        val store = TorrentQueueStore(file)
+        store.upsert(TorrentQueueEntry("recover-me", "magnet:?xt=urn:btih:recoverme", "/downloads/recover-me"))
+        temp.writeText(file.readText())
+        assertTrue(file.delete())
+
+        val recovered = TorrentQueueStore(file).load()
+
+        assertEquals("recover-me", recovered.single().id)
+        assertTrue(file.isFile)
+        assertFalse(temp.exists())
+    }
+
     @Test fun missingFileLoadsAsEmptyQueue() {
         assertTrue(TorrentQueueStore(File(temporaryFolder.root, "missing.properties")).load().isEmpty())
     }
