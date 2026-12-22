@@ -163,6 +163,34 @@ class MediaPilotTorrentEngine(
         }
     }
 
+    suspend fun pauseAll() = withContext(Dispatchers.IO) {
+        sessionMutex.withLock {
+            if (!started) return@withLock
+            session.torrentHandles.filter { it.isValid }.forEach { handle ->
+                val id = handle.infoHash().toHex()
+                handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
+                handle.pause()
+                queueStore.load().firstOrNull { it.id.equals(id, true) }?.let {
+                    queueStore.upsert(it.copy(paused = true))
+                }
+            }
+        }
+    }
+
+    suspend fun resumeAll() = withContext(Dispatchers.IO) {
+        sessionMutex.withLock {
+            if (!started) return@withLock
+            session.torrentHandles.filter { it.isValid }.forEach { handle ->
+                val id = handle.infoHash().toHex()
+                handle.setFlags(TorrentFlags.AUTO_MANAGED)
+                handle.resume()
+                queueStore.load().firstOrNull { it.id.equals(id, true) }?.let {
+                    queueStore.upsert(it.copy(paused = false))
+                }
+            }
+        }
+    }
+
     suspend fun remove(id: String, deleteFiles: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             val handle = findHandleLocked(id) ?: return@withLock false
