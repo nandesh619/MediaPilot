@@ -257,6 +257,22 @@ class MediaPilotTorrentEngine(
         }
     }
 
+    /** Ask trackers and DHT for fresh peers without changing the user's pause choice. */
+    suspend fun retryConnections(id: String) = withContext(Dispatchers.IO) {
+        sessionMutex.withLock {
+            check(started) { "Torrent engine is not started" }
+            val handle = findHandleLocked(id) ?: error("Torrent no longer exists")
+            val status = handle.status(TorrentHandle.QUERY_NAME)
+            check(!status.isFinished()) { "This torrent is already complete" }
+            val flags = status.flags()
+            val paused = flags.and_(TorrentFlags.PAUSED).nonZero()
+            check(!paused) { "Resume this torrent before retrying connections" }
+            handle.forceReannounce()
+            handle.forceDHTAnnounce()
+            progressMarks[id] = ProgressMark(status.totalDone(), System.currentTimeMillis())
+        }
+    }
+
     suspend fun remove(id: String, deleteFiles: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             val handle = findHandleLocked(id) ?: return@withLock false
