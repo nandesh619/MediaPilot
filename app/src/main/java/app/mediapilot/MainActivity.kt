@@ -13,7 +13,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import app.mediapilot.torrent.TorrentSnapshot
-import app.mediapilot.torrent.MediaPilotTorrentEngineProvider
+import app.mediapilot.torrent.TorrentQueueStore
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.darkColorScheme
@@ -221,7 +221,7 @@ private fun MediaPilotApp(
 @Composable
 private fun DownloadsScreen(modifier: Modifier = Modifier) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val engine = remember { MediaPilotTorrentEngineProvider.instance }
+    val engine = remember { MediaPilotTorrentEngine(queueStore = TorrentQueueStore(java.io.File(context.filesDir, "torrent-queue.properties"))) }
     val scope = rememberCoroutineScope()
     var magnet by remember { mutableStateOf("") }
     var engineStarted by remember { mutableStateOf(false) }
