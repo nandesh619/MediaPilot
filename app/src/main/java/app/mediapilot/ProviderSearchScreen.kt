@@ -24,6 +24,7 @@ fun ProviderSearchScreen(
     title: TmdbTitle,
     onBack: () -> Unit,
     onDownload: (ProviderResult) -> Unit,
+    onProviderStatusesChange: (List<String>) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val providers = remember { listOf(YtsApiProvider(), KnabenApiProvider(), PirateBayApiProvider()) + PublicHtmlProviders.providers() }
@@ -99,7 +100,7 @@ fun ProviderSearchScreen(
         }
 
         Button(onClick = {
-            results.clear(); statuses.clear(); error = null; searching = true; finished = false
+            results.clear(); statuses.clear(); onProviderStatusesChange(emptyList()); error = null; searching = true; finished = false
             scope.launch {
                 try {
                     val query = MediaQuery(title.title, title.year?.toIntOrNull(), mediaType, seasonText.toIntOrNull(), episodeText.toIntOrNull())
@@ -117,6 +118,7 @@ fun ProviderSearchScreen(
                 } finally {
                     searching = false
                     finished = true
+                    onProviderStatusesChange(statuses.toList())
                 }
             }
         }, enabled = !searching, modifier = Modifier.fillMaxWidth()) {
