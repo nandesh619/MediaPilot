@@ -9,6 +9,9 @@ import com.frostwire.jlibtorrent.AlertListener
 import com.frostwire.jlibtorrent.alerts.Alert
 import com.frostwire.jlibtorrent.alerts.AlertType
 import com.frostwire.jlibtorrent.alerts.SaveResumeDataAlert
+import com.frostwire.jlibtorrent.alerts.TrackerErrorAlert
+import com.frostwire.jlibtorrent.alerts.TrackerWarningAlert
+import com.frostwire.jlibtorrent.alerts.TorrentErrorAlert
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -52,12 +55,21 @@ class MediaPilotTorrentEngine(
     private val restoreFailures = mutableMapOf<String, String>()
     private data class ProgressMark(val bytes: Long, val changedAt: Long)
     private val progressMarks = mutableMapOf<String, ProgressMark>()
+    private val diagnosticLines = java.util.concurrent.ConcurrentLinkedDeque<String>()
+    private fun recordDiagnostic(message: String) {
+        diagnosticLines.addFirst(message)
+        while (diagnosticLines.size > 100) diagnosticLines.pollLast()
+    }
+    fun diagnostics(): List<String> = diagnosticLines.toList()
     private val stallTimeoutMillis = 90_000L
     private val resumeAlertListener = object : AlertListener {
         override fun types(): IntArray = intArrayOf(
             AlertType.SAVE_RESUME_DATA.swig(),
             AlertType.SAVE_RESUME_DATA_FAILED.swig(),
-            AlertType.METADATA_RECEIVED.swig()
+            AlertType.METADATA_RECEIVED.swig(),
+            AlertType.TRACKER_ERROR.swig(),
+            AlertType.TRACKER_WARNING.swig(),
+            AlertType.TORRENT_ERROR.swig()
         )
 
         override fun alert(alert: Alert<*>) {
@@ -69,7 +81,16 @@ class MediaPilotTorrentEngine(
                     restoreFailures.remove(id)
                 } catch (failure: Exception) {
                     restoreFailures["resume-save"] = failure.message ?: failure.javaClass.simpleName
+                    recordDiagnostic("Resume save failed: " + (failure.message ?: failure.javaClass.simpleName))
                 }
+            } else if (alert is TrackerErrorAlert) {
+                recordDiagnostic("Tracker error · " + alert.torrentName() + " · " + alert.trackerUrl() + " · " + alert.errorMessage())
+            } else if (alert is TrackerWarningAlert) {
+                recordDiagnostic("Tracker warning · " + alert.torrentName() + " · " + alert.message())
+            } else if (alert is TorrentErrorAlert) {
+                val detail = alert.error().message()
+                recordDiagnostic("Torrent error · " + alert.torrentName() + " · " + detail)
+                runCatching { alert.handle().infoHash().toHex() }.getOrNull()?.let { restoreFailures[it] = detail }
             }
         }
     }
