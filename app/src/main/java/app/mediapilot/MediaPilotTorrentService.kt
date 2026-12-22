@@ -28,13 +28,20 @@ class MediaPilotTorrentService : Service() {
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
         engine = MediaPilotTorrentEngine(
-            queueStore = TorrentQueueStore(java.io.File(filesDir, "torrent-queue.properties"))
+            queueStore = TorrentQueueStore(java.io.File(filesDir, "torrent-queue.properties")),
+            resumeStore = app.mediapilot.torrent.TorrentResumeStore(java.io.File(filesDir, "torrent-resume"))
         )
         serviceScope.launch {
             try {
                 engine?.start()
+                var lastResumeSaveAt = 0L
                 while (true) {
                     updateDownloadNotification()
+                    val now = System.currentTimeMillis()
+                    if (now - lastResumeSaveAt >= 60_000L) {
+                        engine?.saveResumeData()
+                        lastResumeSaveAt = now
+                    }
                     kotlinx.coroutines.delay(1000)
                 }
             } catch (_: Exception) {
