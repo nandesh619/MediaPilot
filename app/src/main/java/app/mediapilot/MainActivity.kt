@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("mediapilot", MODE_PRIVATE)
+        ContextCompat.startForegroundService(this, Intent(this, MediaPilotTorrentService::class.java))
         val webToken = prefs.getString(MediaPilotWebService.TOKEN_PREF, null)
             ?: UUID.randomUUID().toString().replace("-", "").also {
                 prefs.edit().putString(MediaPilotWebService.TOKEN_PREF, it).apply()
@@ -125,10 +126,15 @@ private fun MediaPilotApp(
     onSaveApiKey: (String) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val torrentEngine = remember {
-        MediaPilotTorrentEngine(
-            queueStore = TorrentQueueStore(java.io.File(context.filesDir, "torrent-queue.properties"))
-        )
+    var torrentEngine by remember { mutableStateOf(MediaPilotTorrentService.engine) }
+    LaunchedEffect(Unit) {
+        repeat(100) {
+            MediaPilotTorrentService.engine?.let {
+                torrentEngine = it
+                return@LaunchedEffect
+            }
+            delay(50)
+        }
     }
     val downloadRoot = remember { java.io.File(context.filesDir, "downloads") }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -142,13 +148,6 @@ private fun MediaPilotApp(
     var searched by remember { mutableStateOf(false) }
     var selectedTitle by remember { mutableStateOf<TmdbTitle?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(torrentEngine) {
-        try {
-            torrentEngine.start()
-        } catch (_: Exception) {
-            // The Downloads screen reports engine errors and allows an explicit retry.
-        }
-    }
     val tmdbClient = remember { TmdbClient() }
 
     Scaffold(
@@ -186,10 +185,11 @@ private fun MediaPilotApp(
                     onDownload = { release ->
                         scope.launch {
                             try {
-                                torrentEngine.start()
+                                val engine = torrentEngine ?: error("Download service is still starting. Try again.")
+                                engine.start()
                                 val magnet = release.magnetUri
                                     ?: error("This release only has a .torrent link; torrent-file import is not supported yet.")
-                                torrentEngine.addMagnet(magnet, downloadRoot)
+                                engine.addMagnet(magnet, downloadRoot)
                                 selectedTab = 1
                             } catch (failure: Exception) {
                                 android.widget.Toast.makeText(
@@ -244,7 +244,11 @@ private fun MediaPilotApp(
                 },
                 modifier = Modifier.padding(innerPadding)
             )
-            1 -> DownloadsScreen(engine = torrentEngine, modifier = Modifier.padding(innerPadding))
+            1 -> torrentEngine?.let { DownloadsScreen(engine = it, modifier = Modifier.padding(innerPadding)) }
+                ?: Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    CircularProgressIndicator()
+                    Text("Starting download service…")
+                }
             else -> SettingsScreen(
                 apiKey = apiKey,
                 webToken = webToken,
