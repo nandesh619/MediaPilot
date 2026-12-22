@@ -50,4 +50,21 @@ class ProviderSearchCoordinatorTest {
             .search(MediaQuery("Example", mediaType = MediaType.MOVIE), emptySet()).toList()
         assertEquals(false, called)
     }
+    @Test
+    fun cloudflareChallengeIsReportedAsBlocked() = runBlocking {
+        val blocked = object : TorrentProvider {
+            override val id = "blocked"
+            override val displayName = "Blocked"
+            override val supportedMedia = setOf(MediaType.MOVIE)
+            override suspend fun search(query: MediaQuery): List<ProviderResult> {
+                throw CloudflareChallengeException(displayName)
+            }
+        }
+        val events = ProviderSearchCoordinator(listOf(blocked))
+            .search(MediaQuery("Example", mediaType = MediaType.MOVIE)).toList()
+        val status = events.filterIsInstance<ProviderSearchEvent.Finished>().single().status
+        assertEquals(ProviderHealth.BLOCKED, status.health)
+        assertTrue(status.lastError.orEmpty().contains("Cloudflare"))
+    }
+
 }
