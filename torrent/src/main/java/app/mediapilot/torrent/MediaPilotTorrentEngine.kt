@@ -38,7 +38,8 @@ data class TorrentSnapshot(
 )
 
 class MediaPilotTorrentEngine(
-    private val session: SessionManager = SessionManager()
+    private val session: SessionManager = SessionManager(),
+    private val queueStore: TorrentQueueStore
 ) {
     private val sessionMutex = Mutex()
     @Volatile private var started = false
@@ -48,6 +49,22 @@ class MediaPilotTorrentEngine(
             if (!started) {
                 session.start()
                 started = true
+                queueStore.load().forEach { entry ->
+                    val alreadyActive = session.torrentHandles.any {
+                        it.isValid && it.infoHash().toHex().equals(entry.id, true)
+                    }
+                    if (!alreadyActive) {
+                        val directory = File(entry.saveDirectory)
+                        if (!directory.exists() && !directory.mkdirs()) {
+                            error("Unable to restore download directory: $directory")
+                        }
+                        val restored = session.download(entry.magnetUri, directory, TorrentFlags.AUTO_MANAGED)
+                        if (entry.paused && restored.isValid) {
+                            restored.unsetFlags(TorrentFlags.AUTO_MANAGED)
+                            restored.pause()
+                        }
+                    }
+                }
             }
         }
     }
@@ -66,7 +83,15 @@ class MediaPilotTorrentEngine(
                 error("Unable to create download directory: $torrentDirectory")
             }
             require(torrentDirectory.isDirectory) { "Download path is not a directory" }
-            session.download(magnetUri, torrentDirectory, TorrentFlags.AUTO_MANAGED)
+            val handle = session.download(magnetUri, torrentDirectory, TorrentFlags.AUTO_MANAGED)
+            queueStore.upsert(
+                TorrentQueueEntry(
+                    id = if (handle.isValid) handle.infoHash().toHex() else torrentId,
+                    magnetUri = magnetUri,
+                    saveDirectory = torrentDirectory.absolutePath,
+                    paused = false
+                )
+            )
         }
     }
 
@@ -114,6 +139,9 @@ class MediaPilotTorrentEngine(
             val handle = findHandleLocked(id) ?: error("Torrent no longer exists")
             handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
             handle.pause()
+            queueStore.load().firstOrNull { it.id.equals(id, true) }?.let {
+                queueStore.upsert(it.copy(paused = true))
+            }
         }
     }
 
@@ -122,6 +150,9 @@ class MediaPilotTorrentEngine(
             val handle = findHandleLocked(id) ?: error("Torrent no longer exists")
             handle.setFlags(TorrentFlags.AUTO_MANAGED)
             handle.resume()
+            queueStore.load().firstOrNull { it.id.equals(id, true) }?.let {
+                queueStore.upsert(it.copy(paused = false))
+            }
         }
     }
 
@@ -130,6 +161,7 @@ class MediaPilotTorrentEngine(
             val handle = findHandleLocked(id) ?: return@withLock false
             if (deleteFiles) session.remove(handle, SessionHandle.DELETE_FILES)
             else session.remove(handle)
+            queueStore.remove(id)
             true
         }
     }
