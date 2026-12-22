@@ -9,7 +9,11 @@ data class TorrentQueueEntry(
     val magnetUri: String,
     val saveDirectory: String,
     val paused: Boolean = false,
-    val addedAtEpochMillis: Long = System.currentTimeMillis()
+    val addedAtEpochMillis: Long = System.currentTimeMillis(),
+    /** Optional SAF tree URI for removable or user-selected storage. */
+    val storageTreeUri: String? = null,
+    /** Optional validated libtorrent resume blob, Base64 encoded. */
+    val resumeDataBase64: String? = null
 )
 
 class TorrentQueueStore(private val file: File) {
@@ -19,26 +23,31 @@ class TorrentQueueStore(private val file: File) {
         if (!file.isFile) return@synchronized emptyList()
         val properties = Properties()
         file.inputStream().use(properties::load)
-        val count = properties.getProperty("count")?.toIntOrNull() ?: 0
+        val count = properties.getProperty("count")?.toIntOrNull()?.coerceIn(0, 10000) ?: 0
         (0 until count).mapNotNull { index ->
             val prefix = "torrent.$index."
             val id = properties.getProperty(prefix + "id") ?: return@mapNotNull null
             val magnet = properties.getProperty(prefix + "magnet") ?: return@mapNotNull null
             val directory = properties.getProperty(prefix + "directory") ?: return@mapNotNull null
+            if (id.isBlank() || !magnet.startsWith("magnet:?", true) || directory.isBlank()) {
+                return@mapNotNull null
+            }
             TorrentQueueEntry(
                 id = id,
                 magnetUri = magnet,
                 saveDirectory = directory,
                 paused = properties.getProperty(prefix + "paused").toBoolean(),
                 addedAtEpochMillis = properties.getProperty(prefix + "addedAt")?.toLongOrNull()
-                    ?: 0L
+                    ?: 0L,
+                storageTreeUri = properties.getProperty(prefix + "storageTreeUri")?.takeIf { it.isNotBlank() },
+                resumeDataBase64 = properties.getProperty(prefix + "resumeData")?.takeIf { it.isNotBlank() }
             )
         }
     }
 
     fun upsert(entry: TorrentQueueEntry) = synchronized(lock) {
-        val entries = load().associateBy { it.id }.toMutableMap()
-        entries[entry.id] = entry
+        val entries = load().associateBy { it.id.lowercase() }.toMutableMap()
+        entries[entry.id.lowercase()] = entry
         write(entries.values.sortedBy { it.addedAtEpochMillis })
     }
 
@@ -60,6 +69,8 @@ class TorrentQueueStore(private val file: File) {
                 setProperty(prefix + "directory", entry.saveDirectory)
                 setProperty(prefix + "paused", entry.paused.toString())
                 setProperty(prefix + "addedAt", entry.addedAtEpochMillis.toString())
+                entry.storageTreeUri?.let { setProperty(prefix + "storageTreeUri", it) }
+                entry.resumeDataBase64?.let { setProperty(prefix + "resumeData", it) }
             }
         }
         val temporary = File(file.parentFile, file.name + ".tmp")
