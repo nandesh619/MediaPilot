@@ -28,33 +28,8 @@ jobs:
           packages: platform-tools
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - name: Configure persistent APK signing
-        env:
-          KEYSTORE_BASE64: ${{ secrets.MEDIAPILOT_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.MEDIAPILOT_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.MEDIAPILOT_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.MEDIAPILOT_KEY_PASSWORD }}
-        shell: bash
-        run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "No persistent signing secrets configured; using temporary debug signing."
-            exit 0
-          fi
-          test -n "$KEYSTORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD"
-          mkdir -p "$RUNNER_TEMP/mediapilot-signing"
-          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/mediapilot-signing/release.jks"
-          echo "MEDIAPILOT_KEYSTORE_PATH=$RUNNER_TEMP/mediapilot-signing/release.jks" >> "$GITHUB_ENV"
-          echo "MEDIAPILOT_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-          echo "MEDIAPILOT_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
-          echo "MEDIAPILOT_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
       - name: Report signing mode
-        shell: bash
-        run: |
-          if [ -n "$MEDIAPILOT_KEYSTORE_PATH" ]; then
-            echo "- Signing: persistent CI key" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "- Signing: temporary debug key (configure repository secrets for upgrade-safe APKs)" >> "$GITHUB_STEP_SUMMARY"
-          fi
+        run: echo "- Signing: temporary debug key (persistent signing deferred until PC access)" >> "$GITHUB_STEP_SUMMARY"
       - name: Run unit tests
         run: gradle testDebugUnitTest
       - name: Build debug APK
@@ -63,7 +38,7 @@ jobs:
         id: build_identity
         shell: bash
         run: |
-          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          VERSION=$(grep -oP 'versionName = "\\K[^"]+' app/build.gradle.kts)
           SHORT_SHA="${GITHUB_SHA::12}"
           mkdir -p artifacts
           cp app/build/outputs/apk/debug/*.apk "artifacts/MediaPilot-v${VERSION}-build${GITHUB_RUN_NUMBER}-${SHORT_SHA}-debug.apk"
