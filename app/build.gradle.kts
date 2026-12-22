@@ -7,6 +7,13 @@ plugins {
 val buildNumber = providers.gradleProperty("buildNumber").orElse("local").get()
 val gitSha = providers.gradleProperty("gitSha").orElse("local").get().take(12)
 
+val ciKeystorePath = System.getenv("MEDIAPILOT_KEYSTORE_PATH")
+val ciKeystorePassword = System.getenv("MEDIAPILOT_KEYSTORE_PASSWORD")
+val ciKeyAlias = System.getenv("MEDIAPILOT_KEY_ALIAS")
+val ciKeyPassword = System.getenv("MEDIAPILOT_KEY_PASSWORD")
+val hasCiSigning = listOf(ciKeystorePath, ciKeystorePassword, ciKeyAlias, ciKeyPassword)
+    .all { !it.isNullOrBlank() }
+
 android {
     namespace = "app.mediapilot"
     compileSdk = 35
@@ -19,9 +26,20 @@ android {
         buildConfigField("String", "BUILD_NUMBER", "\"$buildNumber\"")
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
     }
+    signingConfigs {
+        if (hasCiSigning) {
+            create("ciStable") {
+                storeFile = file(ciKeystorePath!!)
+                storePassword = ciKeystorePassword
+                keyAlias = ciKeyAlias
+                keyPassword = ciKeyPassword
+            }
+        }
+    }
     buildTypes {
         getByName("debug") {
-            // Use Gradle's standard temporary debug signing key.
+            // A persistent CI key enables in-place APK upgrades.
+            if (hasCiSigning) signingConfig = signingConfigs.getByName("ciStable")
         }
     }
     compileOptions {
