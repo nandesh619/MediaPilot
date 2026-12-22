@@ -721,21 +721,6 @@ private fun SettingsScreen(
         var keyMessage by remember { mutableStateOf<String?>(null) }
         val tmdbClient = remember { TmdbClient() }
         val keyScope = rememberCoroutineScope()
-        LaunchedEffect(apiKey) {
-            if (apiKey.isNotBlank()) {
-                validatingKey = true
-                keyMessage = null
-                try {
-                    keyAccepted = tmdbClient.validateApiKey(apiKey)
-                    keyMessage = if (keyAccepted) "TMDB API key accepted" else null
-                } catch (e: Exception) {
-                    keyAccepted = false
-                    keyMessage = e.message ?: "Could not verify TMDB API key"
-                } finally {
-                    validatingKey = false
-                }
-            }
-        }
         Text("TMDB", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
