@@ -807,6 +807,23 @@ private fun SettingsScreen(
         var keyMessage by remember { mutableStateOf<String?>(null) }
         val tmdbClient = remember { TmdbClient() }
         val keyScope = rememberCoroutineScope()
+        // Re-validate the locally saved key whenever Settings is opened. Never
+        // assume a stored key is still valid; lock the field only after TMDB confirms it.
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            if (apiKey.isNotBlank()) {
+                validatingKey = true
+                try {
+                    tmdbClient.validateApiKey(apiKey)
+                    keyAccepted = true
+                    keyMessage = "TMDB API key accepted"
+                } catch (e: Exception) {
+                    keyAccepted = false
+                    keyMessage = e.message ?: "Saved TMDB API key could not be verified. Edit and verify it again."
+                } finally {
+                    validatingKey = false
+                }
+            }
+        }
         Text("TMDB", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
