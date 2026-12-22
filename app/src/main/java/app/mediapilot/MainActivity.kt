@@ -221,7 +221,7 @@ private fun MediaPilotApp(
 @Composable
 private fun DownloadsScreen(modifier: Modifier = Modifier) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val engine = remember { MediaPilotTorrentEngine(queueStore = TorrentQueueStore(java.io.File(context.filesDir, "torrent-queue.properties"))) }
+    val engine = remember { MediaPilotDownloadService.engine(context) }
     val scope = rememberCoroutineScope()
     var magnet by remember { mutableStateOf("") }
     var engineStarted by remember { mutableStateOf(false) }
@@ -264,9 +264,13 @@ private fun DownloadsScreen(modifier: Modifier = Modifier) {
                         busy = true
                         scope.launch {
                             try {
-                                engine.start()
-                                engineStarted = true
-                                status = "Torrent engine started."
+                                ContextCompat.startForegroundService(
+                                    context,
+                                    Intent(context, MediaPilotDownloadService::class.java).setAction(MediaPilotDownloadService.ACTION_START)
+                                )
+                                kotlinx.coroutines.delay(500)
+                                engineStarted = engine.isStarted()
+                                status = if (engineStarted) "Torrent engine started in foreground service." else "Foreground service is starting."
                             } catch (e: Exception) {
                                 status = e.message ?: "Engine failed to start."
                             } finally { busy = false }
@@ -276,7 +280,9 @@ private fun DownloadsScreen(modifier: Modifier = Modifier) {
                         busy = true
                         scope.launch {
                             try {
-                                engine.stop()
+                                context.startService(
+                                    Intent(context, MediaPilotDownloadService::class.java).setAction(MediaPilotDownloadService.ACTION_STOP)
+                                )
                                 engineStarted = false
                                 torrents = emptyList()
                                 sessionDown = "0 B/s"
