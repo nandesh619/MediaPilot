@@ -152,6 +152,13 @@ private fun MediaPilotApp(
     var searched by remember { mutableStateOf(false) }
     var selectedTitle by remember { mutableStateOf<TmdbTitle?>(null) }
     var providerLogs by remember { mutableStateOf(emptyList<String>()) }
+    var torrentDiagnostics by remember { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(torrentEngine) {
+        while (true) {
+            torrentDiagnostics = torrentEngine?.diagnostics().orEmpty()
+            delay(2000)
+        }
+    }
     val scope = rememberCoroutineScope()
     val tmdbClient = remember { TmdbClient() }
 
@@ -257,6 +264,7 @@ private fun MediaPilotApp(
                 }
             2 -> LogsScreen(
                 providerLogs = providerLogs,
+                torrentDiagnostics = torrentDiagnostics,
                 modifier = Modifier.padding(innerPadding)
             )
             else -> SettingsScreen(
@@ -749,7 +757,7 @@ private fun EmptyStateScreen(title: String, message: String, modifier: Modifier 
 }
 
 @Composable
-private fun LogsScreen(providerLogs: List<String>, modifier: Modifier = Modifier) {
+private fun LogsScreen(providerLogs: List<String>, torrentDiagnostics: List<String>, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -760,17 +768,13 @@ private fun LogsScreen(providerLogs: List<String>, modifier: Modifier = Modifier
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        if (providerLogs.isEmpty()) {
-            Text(
-                "No provider diagnostics yet. Run a release search from Discover to populate this page.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        Text("Torrent diagnostics", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        val allLogs = torrentDiagnostics.map { "TORRENT · " + it } + providerLogs.map { "PROVIDER · " + it }
+        if (allLogs.isEmpty()) {
+            Text("No diagnostics yet. Tracker and torrent errors will appear here when reported.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            providerLogs.forEach { line ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
+            allLogs.take(150).forEach { line ->
+                Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Text(line, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
                 }
             }
