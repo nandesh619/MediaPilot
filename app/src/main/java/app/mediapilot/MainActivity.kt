@@ -230,6 +230,7 @@ private fun DownloadsScreen(modifier: Modifier = Modifier) {
     var torrents by remember { mutableStateOf(emptyList<TorrentSnapshot>()) }
     var sessionDown by remember { mutableStateOf("0 B/s") }
     var sessionUp by remember { mutableStateOf("0 B/s") }
+    var pendingRemoval by remember { mutableStateOf<TorrentSnapshot?>(null) }
 
     LaunchedEffect(engineStarted) {
         while (engineStarted) {
@@ -354,17 +355,7 @@ private fun DownloadsScreen(modifier: Modifier = Modifier) {
                             }
                         }) { Text(if (torrent.paused) "▶ Resume" else "Ⅱ Pause") }
                         TextButton(enabled = !busy, onClick = {
-                            scope.launch {
-                                try {
-                                    val removed = engine.remove(torrent.id, deleteFiles = false)
-                                    torrents = engine.snapshots()
-                                    status = if (removed) {
-                                        "Torrent removed from queue. Downloaded files were kept."
-                                    } else {
-                                        "Torrent was already absent from the queue."
-                                    }
-                                } catch (e: Exception) { status = e.message ?: "Could not remove torrent." }
-                            }
+                            pendingRemoval = torrent
                         }) { Text("Remove") }
                     }
                 }
@@ -379,6 +370,52 @@ private fun DownloadsScreen(modifier: Modifier = Modifier) {
             "Live session controls are experimental. Queue recovery after app restart, persistent foreground download service, and removable-storage support are still pending.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    pendingRemoval?.let { torrent ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingRemoval = null },
+            title = { Text("Remove torrent?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${torrent.name}")
+                    Text("Choose what to do with downloaded data. This choice is required every time.")
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    pendingRemoval = null
+                    busy = true
+                    scope.launch {
+                        try {
+                            val removed = engine.remove(torrent.id, deleteFiles = true)
+                            torrents = engine.snapshots()
+                            status = if (removed) "Torrent and downloaded data deleted." else "Torrent was already absent from the queue."
+                        } catch (e: Exception) {
+                            status = e.message ?: "Could not delete torrent data."
+                        } finally { busy = false }
+                    }
+                }) { Text("Delete data") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(enabled = !busy, onClick = {
+                        pendingRemoval = null
+                        busy = true
+                        scope.launch {
+                            try {
+                                val removed = engine.remove(torrent.id, deleteFiles = false)
+                                torrents = engine.snapshots()
+                                status = if (removed) "Torrent removed. Downloaded data kept." else "Torrent was already absent from the queue."
+                            } catch (e: Exception) {
+                                status = e.message ?: "Could not remove torrent."
+                            } finally { busy = false }
+                        }
+                    }) { Text("Keep data") }
+                    TextButton(onClick = { pendingRemoval = null }) { Text("Cancel") }
+                }
+            }
         )
     }
 }
