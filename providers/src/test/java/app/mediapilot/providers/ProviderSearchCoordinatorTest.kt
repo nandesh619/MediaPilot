@@ -51,6 +51,23 @@ class ProviderSearchCoordinatorTest {
         assertEquals(false, called)
     }
     @Test
+    fun unrecognisedProviderResponseIsDegraded() = runBlocking {
+        val provider = object : TorrentProvider {
+            override val id = "layout-changed"
+            override val displayName = "Layout changed"
+            override val supportedMedia = setOf(MediaType.MOVIE)
+            override suspend fun search(query: MediaQuery): List<ProviderResult> {
+                throw ProviderResponseValidationException(displayName)
+            }
+        }
+        val events = ProviderSearchCoordinator(listOf(provider))
+            .search(MediaQuery("Example", mediaType = MediaType.MOVIE)).toList()
+        val status = events.filterIsInstance<ProviderSearchEvent.Finished>().single().status
+        assertEquals(ProviderHealth.DEGRADED, status.health)
+        assertTrue(status.lastError.orEmpty().contains("unrecognised"))
+    }
+
+    @Test
     fun cloudflareChallengeIsReportedAsBlocked() = runBlocking {
         val blocked = object : TorrentProvider {
             override val id = "blocked"
