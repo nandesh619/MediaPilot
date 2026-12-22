@@ -20,7 +20,12 @@ private val audioLanguages = listOf(
 )
 
 @Composable
-fun ProviderSearchScreen(title: TmdbTitle, onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun ProviderSearchScreen(
+    title: TmdbTitle,
+    onBack: () -> Unit,
+    onDownload: (ProviderResult) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val providers = remember { listOf(YtsApiProvider(), KnabenApiProvider(), PirateBayApiProvider()) + PublicHtmlProviders.providers() }
     val coordinator = remember { ProviderSearchCoordinator(providers) }
     val results = remember { mutableStateListOf<ProviderResult>() }
@@ -47,7 +52,7 @@ fun ProviderSearchScreen(title: TmdbTitle, onBack: () -> Unit, modifier: Modifie
         OutlinedButton(onClick = onBack) { Text("Back to results") }
         Text(title.title, style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Choose the quality you want. MediaPilot filters and ranks matching releases; downloads are not connected yet.",
+            "Choose the quality you want. MediaPilot filters and ranks matching releases. Add a magnet result to the built-in downloader.",
             style = MaterialTheme.typography.bodySmall
         )
 
@@ -143,11 +148,16 @@ fun ProviderSearchScreen(title: TmdbTitle, onBack: () -> Unit, modifier: Modifie
                         Text("Top match", style = MaterialTheme.typography.labelLarge)
                         Text(best.result.releaseTitle, style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "${best.metadata.source ?: "Source unknown"} · ${best.result.seeders ?: 0} seeders · " +
+                            "Indexer: ${best.result.providerId} · Video: ${best.metadata.source ?: "Unknown"} · ${best.result.seeders ?: 0} seeders · " +
                                 (best.result.sizeBytes?.let { "%.2f GB".format(it / 1073741824.0) } ?: "Size unknown"),
                             style = MaterialTheme.typography.bodySmall
                         )
-                        Text("Candidate only — not added to downloads.", style = MaterialTheme.typography.labelSmall)
+                        Text("Indexer: ${best.result.providerId} · Video source: ${best.metadata.source ?: "Unknown"}", style = MaterialTheme.typography.labelSmall)
+                        Button(
+                            onClick = { onDownload(best.result) },
+                            enabled = best.result.magnetUri != null,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(if (best.result.magnetUri != null) "Download this release" else "Torrent-file import not available yet") }
                     }
                 }
             }
@@ -181,9 +191,16 @@ fun ProviderSearchScreen(title: TmdbTitle, onBack: () -> Unit, modifier: Modifie
                             style = MaterialTheme.typography.bodySmall
                         )
                         Text(
-                            if (item.result.magnetUri != null) "Magnet available" else "Torrent file link available",
+                            "Indexer: ${item.result.providerId} · Video source: ${item.metadata.source ?: "Unknown"}",
                             style = MaterialTheme.typography.labelSmall
                         )
+                        Button(
+                            onClick = { onDownload(item.result) },
+                            enabled = item.result.magnetUri != null,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (item.result.magnetUri != null) "Add to downloads" else "Torrent-file import not available yet")
+                        }
                     }
                 }
             }
