@@ -6,6 +6,10 @@ plugins {
 
 val buildNumber = providers.gradleProperty("buildNumber").orElse("local").get()
 val gitSha = providers.gradleProperty("gitSha").orElse("local").get().take(12)
+val signingStoreFile = providers.gradleProperty("mediaPilotStoreFile").orNull
+val signingStorePassword = providers.gradleProperty("mediaPilotStorePassword").orNull
+val signingKeyAlias = providers.gradleProperty("mediaPilotKeyAlias").orNull
+val signingKeyPassword = providers.gradleProperty("mediaPilotKeyPassword").orNull
 
 android {
     namespace = "app.mediapilot"
@@ -18,6 +22,28 @@ android {
         versionName = "0.4.0"
         buildConfigField("String", "BUILD_NUMBER", "\"$buildNumber\"")
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
+    }
+    signingConfigs {
+        if (
+            !signingStoreFile.isNullOrBlank() &&
+            !signingStorePassword.isNullOrBlank() &&
+            !signingKeyAlias.isNullOrBlank() &&
+            !signingKeyPassword.isNullOrBlank()
+        ) {
+            create("mediaPilot") {
+                storeFile = file(signingStoreFile)
+                storePassword = signingStorePassword
+                keyAlias = signingKeyAlias
+                keyPassword = signingKeyPassword
+            }
+        }
+    }
+    buildTypes {
+        getByName("debug") {
+            if (signingConfigs.findByName("mediaPilot") != null) {
+                signingConfig = signingConfigs.getByName("mediaPilot")
+            }
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
