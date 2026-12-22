@@ -1,0 +1,47 @@
+name: Create MediaPilot signing key
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  create-signing-key:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate persistent Android signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p signing-bootstrap
+          STORE_PASSWORD="$(openssl rand -hex 24)"
+          KEY_PASSWORD="$(openssl rand -hex 24)"
+          KEY_ALIAS="mediapilot-upload"
+
+          keytool -genkeypair -noprompt \
+            -keystore signing-bootstrap/mediapilot-upload.jks \
+            -storetype JKS \
+            -storepass "$STORE_PASSWORD" \
+            -keypass "$KEY_PASSWORD" \
+            -alias "$KEY_ALIAS" \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=MediaPilot, O=MediaPilot, C=IN"
+
+          KEYSTORE_BASE64="$(base64 -w 0 signing-bootstrap/mediapilot-upload.jks)"
+          {
+            echo "MEDIAPILOT_KEYSTORE_BASE64=$KEYSTORE_BASE64"
+            echo "MEDIAPILOT_KEYSTORE_PASSWORD=$STORE_PASSWORD"
+            echo "MEDIAPILOT_KEY_ALIAS=$KEY_ALIAS"
+            echo "MEDIAPILOT_KEY_PASSWORD=$KEY_PASSWORD"
+          } > signing-bootstrap/github-actions-secrets.txt
+
+          chmod 600 signing-bootstrap/mediapilot-upload.jks signing-bootstrap/github-actions-secrets.txt
+
+      - name: Upload private signing-key setup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MediaPilot-signing-key-setup
+          path: signing-bootstrap/
+          if-no-files-found: error
+          retention-days: 1
