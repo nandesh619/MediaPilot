@@ -1,9 +1,14 @@
 package app.mediapilot.torrent
 
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Properties
 
-/** A small atomic, file-backed registry of torrents needed to reconstruct the queue. */
+/** A small crash-recoverable, file-backed registry of torrents needed to reconstruct the queue. */
 data class TorrentQueueEntry(
     val id: String,
     val magnetUri: String,
@@ -14,12 +19,18 @@ data class TorrentQueueEntry(
 
 class TorrentQueueStore(private val file: File) {
     private val lock = Any()
+    private val temporaryFile get() = File(file.parentFile, file.name + ".tmp")
 
     fun load(): List<TorrentQueueEntry> = synchronized(lock) {
+        recoverInterruptedWrite()
         if (!file.isFile) return@synchronized emptyList()
         val properties = Properties()
-        file.inputStream().use(properties::load)
-        val count = properties.getProperty("count")?.toIntOrNull() ?: 0
+        FileInputStream(file).use(properties::load)
+        val rawCount = properties.getProperty("count")
+            ?: error("Torrent queue is missing its count; refusing to treat it as empty")
+        val count = rawCount.toIntOrNull()
+            ?: error("Torrent queue has an invalid count: $rawCount")
+        require(count >= 0) { "Torrent queue count cannot be negative" }
         (0 until count).mapNotNull { index ->
             val prefix = "torrent.$index."
             val id = properties.getProperty(prefix + "id") ?: return@mapNotNull null
@@ -30,8 +41,7 @@ class TorrentQueueStore(private val file: File) {
                 magnetUri = magnet,
                 saveDirectory = directory,
                 paused = properties.getProperty(prefix + "paused").toBoolean(),
-                addedAtEpochMillis = properties.getProperty(prefix + "addedAt")?.toLongOrNull()
-                    ?: 0L
+                addedAtEpochMillis = properties.getProperty(prefix + "addedAt")?.toLongOrNull() ?: 0L
             )
         }
     }
@@ -45,6 +55,16 @@ class TorrentQueueStore(private val file: File) {
     fun remove(id: String) = synchronized(lock) {
         val entries = load().filterNot { it.id.equals(id, ignoreCase = true) }
         write(entries)
+    }
+
+    private fun recoverInterruptedWrite() {
+        val temp = temporaryFile
+        if (!file.exists() && temp.isFile) {
+            moveIntoPlace(temp)
+        } else if (file.exists() && temp.exists()) {
+            // The primary file is the last committed version; an uncommitted temp is stale.
+            check(temp.delete()) { "Unable to remove stale torrent queue temp file" }
+        }
     }
 
     private fun write(entries: List<TorrentQueueEntry>) {
@@ -62,15 +82,26 @@ class TorrentQueueStore(private val file: File) {
                 setProperty(prefix + "addedAt", entry.addedAtEpochMillis.toString())
             }
         }
-        val temporary = File(file.parentFile, file.name + ".tmp")
-        temporary.outputStream().use { properties.store(it, "MediaPilot torrent queue") }
-        if (file.exists() && !file.delete()) {
-            temporary.delete()
-            error("Unable to replace torrent queue file")
+        val temp = temporaryFile
+        FileOutputStream(temp).use { output ->
+            properties.store(output, "MediaPilot torrent queue")
+            output.flush()
+            output.fd.sync()
         }
-        if (!temporary.renameTo(file)) {
-            temporary.delete()
-            error("Unable to commit torrent queue file")
+        moveIntoPlace(temp)
+    }
+
+    private fun moveIntoPlace(source: File) {
+        try {
+            Files.move(
+                source.toPath(),
+                file.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            // Same-directory rename is the fallback on filesystems without atomic move support.
+            check(source.renameTo(file)) { "Unable to commit torrent queue file" }
         }
     }
 }
