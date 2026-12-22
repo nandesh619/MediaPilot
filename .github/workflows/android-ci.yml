@@ -29,10 +29,14 @@ jobs:
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - name: Configure persistent APK signing
-        if: ${{ github.event_name != 'pull_request' && secrets.MEDIAPILOT_KEYSTORE_BASE64 != '' }}
+        if: github.event_name != 'pull_request'
         env:
           KEYSTORE_BASE64: ${{ secrets.MEDIAPILOT_KEYSTORE_BASE64 }}
         run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "Persistent signing secret is not configured; continuing with temporary debug key."
+            exit 0
+          fi
           mkdir -p "$RUNNER_TEMP/mediapilot-signing"
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/mediapilot-signing/mediapilot.jks"
           echo "MEDIAPILOT_SIGNING_STORE=$RUNNER_TEMP/mediapilot-signing/mediapilot.jks" >> "$GITHUB_ENV"
