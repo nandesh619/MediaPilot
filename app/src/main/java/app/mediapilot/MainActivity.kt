@@ -76,6 +76,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("mediapilot", MODE_PRIVATE)
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 8788)
+        }
         ContextCompat.startForegroundService(this, Intent(this, MediaPilotTorrentService::class.java))
         val webToken = prefs.getString(MediaPilotWebService.TOKEN_PREF, null)
             ?: UUID.randomUUID().toString().replace("-", "").also {
