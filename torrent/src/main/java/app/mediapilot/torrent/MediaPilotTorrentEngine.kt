@@ -93,11 +93,6 @@ class MediaPilotTorrentEngine(
                 } finally {
                     runCatching { finishShutdownResume(alert.handle().infoHash().toHex()) }
                 }
-            } else if (alert is SaveResumeDataFailedAlert) {
-                val id = runCatching { alert.handle().infoHash().toHex() }.getOrNull()
-                val detail = alert.error().message()
-                recordDiagnostic("Resume data failed · " + alert.torrentName() + " · " + detail)
-                if (id != null) finishShutdownResume(id)
             } else if (alert is TrackerErrorAlert) {
                 recordDiagnostic("Tracker error · " + alert.torrentName() + " · " + alert.trackerUrl() + " · " + alert.errorMessage())
             } else if (alert is TrackerWarningAlert) {
