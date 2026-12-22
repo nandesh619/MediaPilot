@@ -38,7 +38,8 @@ data class TorrentSnapshot(
     val peers: Int,
     val paused: Boolean,
     val finished: Boolean,
-    val state: TorrentState = TorrentState.QUEUED
+    val state: TorrentState = TorrentState.QUEUED,
+    val error: String? = null
 )
 
 class MediaPilotTorrentEngine(
@@ -49,6 +50,9 @@ class MediaPilotTorrentEngine(
     private val sessionMutex = Mutex()
     @Volatile private var started = false
     private val restoreFailures = mutableMapOf<String, String>()
+    private data class ProgressMark(val bytes: Long, val changedAt: Long)
+    private val progressMarks = mutableMapOf<String, ProgressMark>()
+    private val stallTimeoutMillis = 90_000L
     private val resumeAlertListener = object : AlertListener {
         override fun types(): IntArray = intArrayOf(
             AlertType.SAVE_RESUME_DATA.swig(),
@@ -197,14 +201,21 @@ class MediaPilotTorrentEngine(
                 val userPaused = pausedFlag && !autoManaged
                 val finished = status.isFinished()
                 val name = status.name().takeIf { it.isNotBlank() } ?: "Fetching torrent metadata…"
+                val now = System.currentTimeMillis()
+                val previousMark = progressMarks[id]
+                val progressMark = if (previousMark == null || status.totalDone() > previousMark.bytes) {
+                    ProgressMark(status.totalDone(), now).also { progressMarks[id] = it }
+                } else previousMark
                 val state = when {
+                    restoreFailures.containsKey(id) -> TorrentState.ERROR
                     userPaused -> TorrentState.USER_PAUSED
                     finished && status.isSeeding() -> TorrentState.SEEDING
                     finished -> TorrentState.FINISHED
                     !status.hasMetadata() -> TorrentState.METADATA
                     status.downloadRate() > 0 -> TorrentState.DOWNLOADING
                     status.numPeers() == 0 -> TorrentState.QUEUED
-                    else -> TorrentState.STALLED
+                    now - progressMark.changedAt >= stallTimeoutMillis -> TorrentState.STALLED
+                    else -> TorrentState.QUEUED
                 }
                 TorrentSnapshot(
                     id = id,
@@ -217,7 +228,8 @@ class MediaPilotTorrentEngine(
                     peers = status.numPeers(),
                     paused = userPaused,
                     finished = finished,
-                    state = state
+                    state = state,
+                    error = restoreFailures[id]
                 )
             }
         }
@@ -255,6 +267,8 @@ class MediaPilotTorrentEngine(
                 session.remove(handle)
             }
             queueStore.remove(id)
+            restoreFailures.remove(id)
+            progressMarks.remove(id)
             true
         }
     }
@@ -277,6 +291,11 @@ class MediaPilotTorrentEngine(
     suspend fun stop() = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             if (started) {
+                session.torrentHandles.forEach { handle ->
+                    if (handle.isValid && handle.status(TorrentHandle.QUERY_NAME).hasMetadata()) {
+                        runCatching { handle.saveResumeData() }
+                    }
+                }
                 session.stop()
                 started = false
             }
