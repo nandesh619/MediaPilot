@@ -51,14 +51,27 @@ class MediaPilotTorrentEngine(
             if (!started) {
                 session.start()
                 started = true
-                queueStore.load().forEach { entry ->
+                val persistedEntries = try {
+                    queueStore.load()
+                } catch (failure: Exception) {
+                    // Do not leave a half-started session behind when the queue cannot be read.
+                    try {
+                        session.stop()
+                    } finally {
+                        started = false
+                    }
+                    throw IllegalStateException("Unable to read the saved torrent queue", failure)
+                }
+                persistedEntries.forEach { entry ->
                     try {
                         // libtorrent parses hex/base32 btih and btmh topics and supplies its
                         // canonical best hash (including the v2 identity for hybrid magnets).
                         val canonicalId = canonicalTorrentId(entry.magnetUri)
                         if (!entry.id.equals(canonicalId, ignoreCase = true)) {
-                            queueStore.remove(entry.id)
+                            // Commit the replacement before deleting the old key. A crash between
+                            // these operations now leaves at least one recoverable queue entry.
                             queueStore.upsert(entry.copy(id = canonicalId))
+                            queueStore.remove(entry.id)
                         }
                         val alreadyActive = session.torrentHandles.any {
                             it.infoHash().toHex().equals(canonicalId, true)
@@ -79,7 +92,7 @@ class MediaPilotTorrentEngine(
                             }
                         }
                         restoreFailures.remove(canonicalId)
-                    } catch (failure: Throwable) {
+                    } catch (failure: Exception) {
                         restoreFailures[entry.id] = failure.message ?: failure.javaClass.simpleName
                     }
                 }
