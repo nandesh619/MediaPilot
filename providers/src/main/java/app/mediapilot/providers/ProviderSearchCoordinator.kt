@@ -57,6 +57,13 @@ class ProviderSearchCoordinator(
                                 lastError = "Provider timed out",
                             ),
                         ))
+                    } catch (invalid: ProviderResponseValidationException) {
+                        send(ProviderSearchEvent.Finished(provider.id, ProviderStatus(
+                            providerId = provider.id,
+                            health = ProviderHealth.DEGRADED,
+                            consecutiveFailures = 1,
+                            lastError = invalid.message,
+                        )))
                     } catch (blocked: CloudflareChallengeException) {
                         send(ProviderSearchEvent.Finished(
                             provider.id,
