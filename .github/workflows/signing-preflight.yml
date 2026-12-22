@@ -1,0 +1,70 @@
+name: MediaPilot Signing Preflight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  signing-preflight:
+    name: Validate persistent signing credentials
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Check required secrets
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MEDIAPILOT_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.MEDIAPILOT_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MEDIAPILOT_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.MEDIAPILOT_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64" || { echo "::error::Missing MEDIAPILOT_KEYSTORE_BASE64"; exit 1; }
+          test -n "$STORE_PASSWORD" || { echo "::error::Missing MEDIAPILOT_KEYSTORE_PASSWORD"; exit 1; }
+          test -n "$KEY_ALIAS" || { echo "::error::Missing MEDIAPILOT_KEY_ALIAS"; exit 1; }
+          test -n "$KEY_PASSWORD" || { echo "::error::Missing MEDIAPILOT_KEY_PASSWORD"; exit 1; }
+          echo "All four required secrets are present."
+
+      - name: Decode and inspect keystore
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MEDIAPILOT_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.MEDIAPILOT_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MEDIAPILOT_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          KEYSTORE="$RUNNER_TEMP/mediapilot-upload.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          test -s "$KEYSTORE"
+          keytool -list -keystore "$KEYSTORE" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+          echo "Keystore decoded; store password and key alias are valid."
+
+      - name: Verify private key password with a test signature
+        shell: bash
+        env:
+          STORE_PASSWORD: ${{ secrets.MEDIAPILOT_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MEDIAPILOT_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.MEDIAPILOT_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE="$RUNNER_TEMP/mediapilot-upload.jks"
+          mkdir -p "$RUNNER_TEMP/signing-test"
+          printf 'MediaPilot signing preflight test\n' > "$RUNNER_TEMP/signing-test/probe.txt"
+          jar --create --file "$RUNNER_TEMP/signing-test/probe.jar" -C "$RUNNER_TEMP/signing-test" probe.txt
+          jarsigner -keystore "$KEYSTORE" -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD -signedjar "$RUNNER_TEMP/signing-test/probe-signed.jar" "$RUNNER_TEMP/signing-test/probe.jar" "$KEY_ALIAS"
+          jarsigner -verify "$RUNNER_TEMP/signing-test/probe-signed.jar" >/dev/null
+          echo "Private key password is valid; test signature verified."
+
+      - name: Report result
+        run: |
+          echo "## MediaPilot signing preflight: PASS" >> "$GITHUB_STEP_SUMMARY"
+          echo "All required secrets, keystore data, alias, and passwords passed validation." >> "$GITHUB_STEP_SUMMARY"
+          echo "No APK was built or published." >> "$GITHUB_STEP_SUMMARY"
