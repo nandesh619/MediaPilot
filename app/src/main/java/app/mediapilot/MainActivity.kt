@@ -502,6 +502,25 @@ private fun DownloadsScreen(engine: MediaPilotTorrentEngine, modifier: Modifier 
                         Text("↓ ${formatRate(torrent.downloadRate)}  ↑ ${formatRate(torrent.uploadRate)}  ·  ${torrent.peers} peers",
                             modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (!torrent.paused && !torrent.finished &&
+                            (torrent.state == app.mediapilot.torrent.TorrentState.STALLED ||
+                             torrent.state == app.mediapilot.torrent.TorrentState.QUEUED)) {
+                            TextButton(
+                                enabled = !busy,
+                                onClick = {
+                                    busy = true
+                                    scope.launch {
+                                        try {
+                                            engine.retryConnections(torrent.id)
+                                            status = "Requested fresh tracker and DHT peers"
+                                            torrents = engine.snapshots()
+                                        } catch (e: Exception) {
+                                            status = e.message ?: "Retry request failed"
+                                        } finally { busy = false }
+                                    }
+                                }
+                            ) { Text("Retry") }
+                        }
                         OutlinedButton(
                             enabled = !busy,
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
