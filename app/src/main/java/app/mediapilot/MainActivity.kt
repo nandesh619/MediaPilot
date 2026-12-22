@@ -320,7 +320,37 @@ private fun DownloadsScreen(modifier: Modifier = Modifier) {
             }
         ) { Text(if (busy) "Adding…" else "Add torrent") }
 
-        Text("Torrent queue", style = MaterialTheme.typography.titleLarge)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Torrent queue", style = MaterialTheme.typography.titleLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(enabled = engineStarted && torrents.any { !it.paused && !it.finished } && !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            engine.pauseAll()
+                            torrents = engine.snapshots()
+                            status = "All active torrents paused."
+                        } catch (e: Exception) { status = e.message ?: "Could not pause queue." }
+                        finally { busy = false }
+                    }
+                }) { Text("Pause all") }
+                TextButton(enabled = engineStarted && torrents.any { it.paused } && !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            engine.resumeAll()
+                            torrents = engine.snapshots()
+                            status = "Paused torrents resumed."
+                        } catch (e: Exception) { status = e.message ?: "Could not resume queue." }
+                        finally { busy = false }
+                    }
+                }) { Text("Resume all") }
+            }
+        }
         if (torrents.isEmpty()) {
             Text("No torrents in this session yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
