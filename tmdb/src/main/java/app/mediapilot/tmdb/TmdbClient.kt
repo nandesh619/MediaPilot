@@ -23,6 +23,30 @@ data class TmdbTitle(
 }
 
 class TmdbClient {
+    suspend fun validateApiKey(apiKey: String): Boolean =
+        withContext(Dispatchers.IO) {
+            require(apiKey.isNotBlank()) { "Enter your TMDB API key." }
+            val url = URL("https://api.themoviedb.org/3/configuration?api_key=${URLEncoder.encode(apiKey.trim(), "UTF-8")}")
+            val connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 12000
+                readTimeout = 12000
+            }
+            try {
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (code !in 200..299) {
+                    val message = runCatching { JSONObject(body).optString("status_message") }.getOrNull()
+                    throw IllegalArgumentException(message?.takeIf { it.isNotBlank() }
+                        ?: "TMDB rejected this API key (HTTP $code).")
+                }
+                true
+            } finally {
+                connection.disconnect()
+            }
+        }
+
     suspend fun search(apiKey: String, query: String, mediaType: TmdbMediaType): List<TmdbTitle> =
         withContext(Dispatchers.IO) {
             require(apiKey.isNotBlank()) { "Add your TMDB API key in Settings first." }
