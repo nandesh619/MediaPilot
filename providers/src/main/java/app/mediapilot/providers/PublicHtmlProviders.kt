@@ -49,5 +49,24 @@ object PublicHtmlProviders {
                 detailTorrentLink = "a.csprite_dltorrent[href*='itorrents.']",
             ),
         ),
+        // Added from definitions/v11/kickasstorrents-to.yml in Indexers-master.zip.
+        // This is a public source; its mirror domain may rotate or become unavailable.
+        HtmlTorrentProvider(
+            id = "kickasstorrents-to",
+            displayName = "KickassTorrents",
+            supportedMedia = setOf(MediaType.MOVIE, MediaType.TV),
+            searchUrl = { query ->
+                "https://kickass.torrentbay.st/search/?q=${HtmlTorrentProvider.encodeQuery(HtmlTorrentProvider.buildQueryText(query))}"
+            },
+            selectors = HtmlTorrentProvider.Selectors(
+                resultRow = "table.data > tbody > tr:has(a[href^='magnet:?xt='])",
+                title = "a.cellMainLink",
+                magnetLink = "a[href^='magnet:?xt=']",
+                size = "td:nth-child(2)",
+                seeders = "td:nth-child(5)",
+                leechers = "td:nth-child(6)",
+                detailsLink = "a.cellMainLink",
+            ),
+        ),
     )
 }
