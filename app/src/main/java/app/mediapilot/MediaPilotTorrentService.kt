@@ -22,11 +22,13 @@ import kotlinx.coroutines.launch
  */
 class MediaPilotTorrentService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var foregroundActive = false
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
+        foregroundActive = true
         engine = MediaPilotTorrentEngine(
             queueStore = TorrentQueueStore(java.io.File(filesDir, "torrent-queue.properties")),
             resumeStore = app.mediapilot.torrent.TorrentResumeStore(java.io.File(filesDir, "torrent-resume"))
@@ -36,7 +38,20 @@ class MediaPilotTorrentService : Service() {
                 engine?.start()
                 var lastResumeSaveAt = 0L
                 while (true) {
-                    updateDownloadNotification()
+                    val torrents = engine?.snapshots().orEmpty()
+                    val activeDownloads = torrents.count { !it.paused && !it.finished }
+                    val keepIdle = getSharedPreferences("mediapilot", MODE_PRIVATE)
+                        .getBoolean(KEEP_IDLE_SERVICE_PREF, false)
+                    if (activeDownloads > 0 || keepIdle) {
+                        if (!foregroundActive) {
+                            startForeground(NOTIFICATION_ID, buildNotification())
+                            foregroundActive = true
+                        }
+                        updateDownloadNotification(torrents)
+                    } else if (foregroundActive) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        foregroundActive = false
+                    }
                     val now = System.currentTimeMillis()
                     if (now - lastResumeSaveAt >= 60_000L) {
                         engine?.saveResumeData()
@@ -54,9 +69,8 @@ class MediaPilotTorrentService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private suspend fun updateDownloadNotification() {
+    private suspend fun updateDownloadNotification(torrents: List<app.mediapilot.torrent.TorrentSnapshot>) {
         val currentEngine = engine ?: return
-        val torrents = currentEngine.snapshots()
         val downloading = torrents.count { !it.paused && !it.finished }
         val rate = currentEngine.downloadRateBytesPerSecond()
         val text = if (downloading > 0) "$downloading active · ${formatRate(rate)}"
@@ -115,6 +129,7 @@ class MediaPilotTorrentService : Service() {
     companion object {
         private const val CHANNEL_ID = "mediapilot_downloads"
         private const val NOTIFICATION_ID = 4102
+        const val KEEP_IDLE_SERVICE_PREF = "keep_torrent_service_idle"
 
         @Volatile
         var engine: MediaPilotTorrentEngine? = null
