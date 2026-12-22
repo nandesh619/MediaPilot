@@ -479,6 +479,25 @@ private fun DownloadsScreen(engine: MediaPilotTorrentEngine, modifier: Modifier 
                     Text("${formatBytes(torrent.downloadedBytes)} / ${formatBytes(torrent.totalBytes)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (torrent.error != null) {
+                        Text(
+                            "Recovery error: ${torrent.error}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    } else if (torrent.state == app.mediapilot.torrent.TorrentState.STALLED) {
+                        Text(
+                            "No download progress for 90 seconds despite connected peers. You can pause and resume to retry.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    } else if (torrent.state == app.mediapilot.torrent.TorrentState.QUEUED && torrent.peers == 0) {
+                        Text(
+                            "Waiting for peers. This is not counted as stalled.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("↓ ${formatRate(torrent.downloadRate)}  ↑ ${formatRate(torrent.uploadRate)}  ·  ${torrent.peers} peers",
                             modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
