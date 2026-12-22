@@ -11,6 +11,14 @@
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <service
+            android:name=".MediaPilotDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Maintains user-requested peer-to-peer media downloads while the app is backgrounded" />
+        </service>
+        <service
             android:name=".MediaPilotWebService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
