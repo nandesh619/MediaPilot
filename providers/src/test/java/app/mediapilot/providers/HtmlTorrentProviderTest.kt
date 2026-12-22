@@ -70,6 +70,20 @@ class HtmlTorrentProviderTest {
     }
 
     @Test
+    fun rejectsMatchedRowsWhenNoUsableReleaseCanBeParsed() {
+        val document = Jsoup.parse(
+            """<div class="result"><span class="wrong-title">Changed layout</span></div>"""
+        )
+        try {
+            provider.validateParsedResults(document, parsedResultCount = 0)
+            throw AssertionError("Expected response validation failure")
+        } catch (expected: ProviderResponseValidationException) {
+            assertTrue(expected.message.orEmpty().contains("matched rows: 1"))
+            assertTrue(expected.message.orEmpty().contains("Fixture provider"))
+        }
+    }
+
+    @Test
     fun ignoresRowsWithoutDownloadLink() {
         val result = provider.parse(Jsoup.parse("""<div class="result"><span class="title">No link</span></div>"""))
         assertTrue(result.isEmpty())
