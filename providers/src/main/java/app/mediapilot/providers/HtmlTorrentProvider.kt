@@ -12,8 +12,18 @@ import java.nio.charset.StandardCharsets
  * Configurable adapter for public HTML torrent providers.
  * Supports direct links in search rows and two-stage details-page links.
  */
-class ProviderResponseValidationException(providerName: String) :
-    IllegalStateException(providerName + " returned an unrecognised search response")
+class ProviderResponseValidationException(
+    providerName: String,
+    pageTitle: String? = null,
+    matchedRows: Int? = null,
+    reason: String = "unrecognised search response",
+) : IllegalStateException(buildString {
+    append(providerName).append(": ").append(reason)
+    matchedRows?.let { append(" (matched rows: ").append(it).append(")") }
+    pageTitle?.takeIf { it.isNotBlank() }?.let {
+        append("; page title: ").append(it.take(100))
+    }
+})
 
 class HtmlTorrentProvider(
     override val id: String,
@@ -52,9 +62,10 @@ class HtmlTorrentProvider(
         require(url.startsWith("https://")) { "Provider search URL must use HTTPS" }
         val document = fetchDocument(url)
         validateSearchResponse(document)
+        val rows = document.select(selectors.resultRow)
         val results = mutableListOf<ProviderResult>()
         // Sequential detail lookups are intentionally conservative for public indexers.
-        for (row in document.select(selectors.resultRow)) {
+        for (row in rows) {
             val direct = parseRow(row)
             if (direct != null) {
                 results += direct
@@ -65,13 +76,30 @@ class HtmlTorrentProvider(
                 ?.takeIf { it.startsWith("https://") } ?: continue
             parseDetails(row, fetchDocument(detailUrl))?.let(results::add)
         }
+        validateParsedResults(document, results.size)
         return results
     }
 
     fun validateSearchResponse(document: Document) {
         if (document.select(selectors.resultRow).isEmpty() &&
             selectors.emptyResultsMarker?.let(document::selectFirst) == null
-        ) throw ProviderResponseValidationException(displayName)
+        ) throw ProviderResponseValidationException(
+            displayName,
+            document.title(),
+            0,
+        )
+    }
+
+    fun validateParsedResults(document: Document, parsedResultCount: Int) {
+        val rowCount = document.select(selectors.resultRow).size
+        if (rowCount > 0 && parsedResultCount == 0) {
+            throw ProviderResponseValidationException(
+                displayName,
+                document.title(),
+                rowCount,
+                "result rows matched but no usable download links were parsed",
+            )
+        }
     }
 
     /** Parses rows with a download link already present in the search result. */
