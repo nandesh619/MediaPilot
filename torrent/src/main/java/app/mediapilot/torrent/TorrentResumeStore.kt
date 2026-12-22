@@ -41,5 +41,5 @@ class TorrentResumeStore(private val directory: File) {
         check(!temporary.exists() || temporary.delete()) { "Unable to delete temporary resume data" }
     }
 
-    private fun fileFor(id: String) = File(directory, id.lowercase() + ".resume")
+    internal fun fileFor(id: String) = File(directory, id.lowercase() + ".resume")
 }
