@@ -252,7 +252,7 @@ private fun MediaPilotApp(
                 onStartWeb = { onStartWeb(); webRunning = true },
                 onStopWeb = { onStopWeb(); webRunning = false },
                 onApiKeyChange = { apiKey = it },
-                onSaveApiKey = { onSaveApiKey(apiKey) },
+                onSaveApiKey = onSaveApiKey,
                 modifier = Modifier.padding(innerPadding)
             )
         }
@@ -704,7 +704,7 @@ private fun SettingsScreen(
     onStartWeb: () -> Unit,
     onStopWeb: () -> Unit,
     onApiKeyChange: (String) -> Unit,
-    onSaveApiKey: () -> Unit,
+    onSaveApiKey: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
@@ -716,20 +716,82 @@ private fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Settings", style = MaterialTheme.typography.headlineMedium)
-        Text("TMDB")
-        OutlinedTextField(
-            value = apiKey,
-            onValueChange = onApiKeyChange,
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text("TMDB API key (v3)") },
-            placeholder = { Text("Paste your API key") }
-        )
-        Button(onClick = onSaveApiKey, modifier = Modifier.fillMaxWidth()) {
-            Text("Save TMDB key")
+        var keyAccepted by remember(apiKey) { mutableStateOf(false) }
+        var validatingKey by remember { mutableStateOf(false) }
+        var keyMessage by remember { mutableStateOf<String?>(null) }
+        val tmdbClient = remember { TmdbClient() }
+        val keyScope = rememberCoroutineScope()
+        LaunchedEffect(apiKey) {
+            if (apiKey.isNotBlank()) {
+                validatingKey = true
+                keyMessage = null
+                try {
+                    keyAccepted = tmdbClient.validateApiKey(apiKey)
+                    keyMessage = if (keyAccepted) "TMDB API key accepted" else null
+                } catch (e: Exception) {
+                    keyAccepted = false
+                    keyMessage = e.message ?: "Could not verify TMDB API key"
+                } finally {
+                    validatingKey = false
+                }
+            }
+        }
+        Text("TMDB", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = {
+                    onApiKeyChange(it)
+                    keyAccepted = false
+                    keyMessage = null
+                },
+                enabled = !keyAccepted && !validatingKey,
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                label = { Text("TMDB API key (v3)") },
+                placeholder = { Text("Paste your API key") }
+            )
+            if (keyAccepted) {
+                TextButton(onClick = {
+                    keyAccepted = false
+                    keyMessage = null
+                }) { Text("Edit") }
+            }
+        }
+        if (keyAccepted) {
+            Text("✓ Accepted", color = Color(0xFFC8F29B), style = MaterialTheme.typography.labelMedium)
+        } else {
+            Button(
+                enabled = apiKey.isNotBlank() && !validatingKey,
+                onClick = {
+                    validatingKey = true
+                    keyMessage = null
+                    keyScope.launch {
+                        try {
+                            tmdbClient.validateApiKey(apiKey)
+                            onSaveApiKey(apiKey.trim())
+                            keyAccepted = true
+                            keyMessage = "TMDB API key accepted"
+                        } catch (e: Exception) {
+                            keyAccepted = false
+                            keyMessage = e.message ?: "TMDB API key validation failed"
+                        } finally {
+                            validatingKey = false
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (validatingKey) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text(if (validatingKey) "Checking key…" else "Verify and save key")
+            }
+        }
+        keyMessage?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall,
+                color = if (keyAccepted) Color(0xFFC8F29B) else MaterialTheme.colorScheme.error)
         }
         Text(
-            "Your key is stored locally on this device and is not included in the APK or sent anywhere except TMDB.",
+            "Your key is stored locally on this device and sent only to TMDB for verification and searches.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
