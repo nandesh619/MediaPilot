@@ -268,9 +268,8 @@ private fun DownloadsScreen(modifier: Modifier = Modifier) {
                                     context,
                                     Intent(context, MediaPilotDownloadService::class.java).setAction(MediaPilotDownloadService.ACTION_START)
                                 )
-                                kotlinx.coroutines.delay(500)
-                                engineStarted = engine.isStarted()
-                                status = if (engineStarted) "Torrent engine started in foreground service." else "Foreground service is starting."
+                                engineStarted = true
+                                status = "Foreground download service started."
                             } catch (e: Exception) {
                                 status = e.message ?: "Engine failed to start."
                             } finally { busy = false }
