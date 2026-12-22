@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "project": "MediaPilot",
+  "repository": "nandesh619/MediaPilot",
+  "default_branch": "main",
+  "bot_state_branch": "mediapilot-bot",
+  "mode": "monitor_only",
+  "autonomous_code_changes_enabled": false,
+  "current_task": null,
+  "latest_workflow": null,
+  "latest_artifact": null,
+  "last_checked_at": null,
+  "next_action": "Set up the Windows monitor and validate GitHub Actions plus Telegram reporting.",
+  "safety": {
+    "direct_push_to_main": false,
+    "automatic_merge": false,
+    "automatic_secret_changes": false,
+    "destructive_operations": false,
+    "max_task_retries": 2
+  }
+}
