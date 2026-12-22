@@ -28,8 +28,6 @@ jobs:
           packages: platform-tools
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - name: Report signing mode
-        run: echo "- Signing: temporary debug key (persistent signing deferred until PC access)" >> "$GITHUB_STEP_SUMMARY"
       - name: Run unit tests
         run: gradle testDebugUnitTest
       - name: Build debug APK
@@ -38,7 +36,7 @@ jobs:
         id: build_identity
         shell: bash
         run: |
-          VERSION=$(grep -oP 'versionName = "\\K[^"]+' app/build.gradle.kts)
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           SHORT_SHA="${GITHUB_SHA::12}"
           mkdir -p artifacts
           cp app/build/outputs/apk/debug/*.apk "artifacts/MediaPilot-v${VERSION}-build${GITHUB_RUN_NUMBER}-${SHORT_SHA}-debug.apk"
@@ -47,6 +45,7 @@ jobs:
           echo "- Version: ${VERSION}" >> "$GITHUB_STEP_SUMMARY"
           echo "- CI build: ${GITHUB_RUN_NUMBER}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Commit: ${GITHUB_SHA}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Signing: temporary debug key" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
