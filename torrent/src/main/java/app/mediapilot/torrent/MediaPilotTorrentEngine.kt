@@ -248,8 +248,12 @@ class MediaPilotTorrentEngine(
     suspend fun remove(id: String, deleteFiles: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             val handle = findHandleLocked(id) ?: return@withLock false
-            if (deleteFiles) session.remove(handle, SessionHandle.DELETE_FILES)
-            else session.remove(handle)
+            if (deleteFiles) {
+                session.remove(handle, SessionHandle.DELETE_FILES)
+                resumeStore.delete(id)
+            } else {
+                session.remove(handle)
+            }
             queueStore.remove(id)
             true
         }
