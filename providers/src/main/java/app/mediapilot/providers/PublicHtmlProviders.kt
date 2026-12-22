@@ -116,6 +116,47 @@ object PublicHtmlProviders {
                 detailMagnetLink = "a[href^='magnet:?']",
             ),
         ),
+        // Additional Movie/TV sources adapted from TorrentSearch provider parsers.
+        // TheRarBg and MegaPeer expose detail-page magnets, so use the adapter's
+        // second-stage lookup rather than pretending search rows contain magnets.
+        HtmlTorrentProvider(
+            id = "therarbg",
+            displayName = "TheRarBg",
+            supportedMedia = setOf(MediaType.MOVIE, MediaType.TV),
+            searchUrl = { query ->
+                val category = if (query.mediaType == MediaType.TV) "Tv" else "Movies"
+                "https://therarbg.com/get-posts/keywords:${HtmlTorrentProvider.encodeQuery(HtmlTorrentProvider.buildQueryText(query))}:category:$category"
+            },
+            selectors = HtmlTorrentProvider.Selectors(
+                resultRow = "table > tbody > tr.list-entry",
+                title = "td.cellName > div > a",
+                magnetLink = "",
+                size = "td.sizeCell",
+                seeders = "td:nth-child(7)",
+                leechers = "td:nth-child(8)",
+                detailsLink = "td.cellName > div > a",
+                detailMagnetLink = "a[href^='magnet:?']",
+            ),
+        ),
+        HtmlTorrentProvider(
+            id = "megapeer",
+            displayName = "MegaPeer",
+            supportedMedia = setOf(MediaType.MOVIE, MediaType.TV),
+            searchUrl = { query ->
+                val category = if (query.mediaType == MediaType.TV) 6 else 80
+                "https://megapeer.vip/browse.php?search=${HtmlTorrentProvider.encodeQuery(HtmlTorrentProvider.buildQueryText(query))}&age=&cat=$category&stype=0&sort=0&ascdesc=0"
+            },
+            selectors = HtmlTorrentProvider.Selectors(
+                resultRow = "div#index > table > tbody > tr.table_fon",
+                title = "td:nth-child(2) > a:nth-child(2)",
+                magnetLink = "",
+                size = "td:nth-child(3)",
+                seeders = "td:nth-child(4) > font:nth-child(2)",
+                leechers = "td:nth-child(4) > font:nth-child(4)",
+                detailsLink = "td:nth-child(2) > a:nth-child(2)",
+                detailMagnetLink = "a[href^='magnet:?xt=']",
+            ),
+        ),
         // Added from definitions/v11/kickasstorrents-to.yml in Indexers-master.zip.
         // This is a public source; its mirror domain may rotate or become unavailable.
         HtmlTorrentProvider(
