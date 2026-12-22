@@ -45,13 +45,21 @@ class MediaPilotDownloadService : Service() {
                 }
                 return START_NOT_STICKY
             }
-            ACTION_PAUSE_ALL -> serviceScope.launch {
-                runCatching { engine.pauseAll() }
-                updateNotification()
+            ACTION_PAUSE_ALL -> {
+                startForeground(NOTIFICATION_ID, notification("Updating download queue…", true))
+                serviceScope.launch {
+                    runCatching { engine.pauseAll() }
+                    updateNotification()
+                }
+                return START_STICKY
             }
-            ACTION_RESUME_ALL -> serviceScope.launch {
-                runCatching { engine.resumeAll() }
-                updateNotification()
+            ACTION_RESUME_ALL -> {
+                startForeground(NOTIFICATION_ID, notification("Resuming download queue…", true))
+                serviceScope.launch {
+                    runCatching { engine.resumeAll() }
+                    updateNotification()
+                }
+                return START_STICKY
             }
         }
 
