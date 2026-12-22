@@ -133,6 +133,13 @@ private fun MediaPilotApp(
     var searched by remember { mutableStateOf(false) }
     var selectedTitle by remember { mutableStateOf<TmdbTitle?>(null) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(torrentEngine) {
+        try {
+            torrentEngine.start()
+        } catch (_: Exception) {
+            // The Downloads screen reports engine errors and allows an explicit retry.
+        }
+    }
     val tmdbClient = remember { TmdbClient() }
 
     Scaffold(
@@ -248,12 +255,22 @@ private fun DownloadsScreen(engine: MediaPilotTorrentEngine, modifier: Modifier 
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var magnet by remember { mutableStateOf("") }
-    var engineStarted by remember { mutableStateOf(false) }
+    var engineStarted by remember { mutableStateOf(engine.isStarted()) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Torrent engine is stopped.") }
     var torrents by remember { mutableStateOf(emptyList<TorrentSnapshot>()) }
     var sessionDown by remember { mutableStateOf("0 B/s") }
     var sessionUp by remember { mutableStateOf("0 B/s") }
+
+    LaunchedEffect(engine) {
+        try {
+            engine.start()
+            engineStarted = true
+            status = "Torrent engine running. Saved queue restored."
+        } catch (e: Exception) {
+            status = e.message ?: "Unable to restore torrent queue."
+        }
+    }
 
     LaunchedEffect(engineStarted) {
         while (engineStarted) {
@@ -423,7 +440,7 @@ private fun DownloadsScreen(engine: MediaPilotTorrentEngine, modifier: Modifier 
             Text(status, modifier = Modifier.padding(14.dp))
         }
         Text(
-            "Live session controls are experimental. Queue recovery after app restart, persistent foreground download service, and removable-storage support are still pending.",
+            "Queue recovery is attempted automatically on app launch. Persistent foreground downloading and removable-storage support are still pending.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
