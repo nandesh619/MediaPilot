@@ -6,7 +6,7 @@ import com.frostwire.jlibtorrent.SessionHandle
 import com.frostwire.jlibtorrent.TorrentFlags
 import com.frostwire.jlibtorrent.TorrentHandle
 import com.frostwire.jlibtorrent.alerts.Alert
-import com.frostwire.jlibtorrent.alerts.AlertListener
+import com.frostwire.jlibtorrent.AlertListener
 import com.frostwire.jlibtorrent.alerts.AlertType
 import com.frostwire.jlibtorrent.alerts.SaveResumeDataAlert
 import com.frostwire.jlibtorrent.alerts.SaveResumeDataFailedAlert
