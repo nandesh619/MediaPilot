@@ -14,6 +14,7 @@ import app.mediapilot.torrent.MediaPilotTorrentEngine
 import app.mediapilot.torrent.TorrentQueueStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -28,6 +29,7 @@ import java.io.File
 class MediaPilotDownloadService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var engine: MediaPilotTorrentEngine
+    private var pollingJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -39,6 +41,7 @@ class MediaPilotDownloadService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 serviceScope.launch {
+                    pollingJob?.cancel()
                     runCatching { engine.stop() }
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf(startId)
@@ -64,18 +67,22 @@ class MediaPilotDownloadService : Service() {
         }
 
         startForeground(NOTIFICATION_ID, notification("Starting torrent engine…", false))
-        serviceScope.launch {
-            try {
-                engine.start()
-                updateNotification()
-                while (isActive && engine.isStarted()) {
+        if (pollingJob?.isActive != true) {
+            pollingJob = serviceScope.launch {
+                try {
+                    engine.start()
                     updateNotification()
-                    delay(1500)
+                    while (isActive && engine.isStarted()) {
+                        updateNotification()
+                        delay(1500)
+                    }
+                } catch (error: Exception) {
+                    updateNotification("Torrent engine error: ${error.message ?: "unknown error"}", false)
+                    stopSelf(startId)
                 }
-            } catch (error: Exception) {
-                updateNotification("Torrent engine error: ${error.message ?: "unknown error"}", false)
-                stopSelf(startId)
             }
+        } else {
+            serviceScope.launch { updateNotification() }
         }
         return START_STICKY
     }
