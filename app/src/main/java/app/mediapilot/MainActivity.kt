@@ -114,6 +114,13 @@ private fun MediaPilotApp(
     onStopWeb: () -> Unit,
     onSaveApiKey: (String) -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val torrentEngine = remember {
+        MediaPilotTorrentEngine(
+            queueStore = TorrentQueueStore(java.io.File(context.filesDir, "torrent-queue.properties"))
+        )
+    }
+    val downloadRoot = remember { java.io.File(context.filesDir, "downloads") }
     var selectedTab by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var mediaType by remember { mutableStateOf(MediaType.MOVIE) }
@@ -158,6 +165,23 @@ private fun MediaPilotApp(
                 ProviderSearchScreen(
                     title = selectedTitle!!,
                     onBack = { selectedTitle = null },
+                    onDownload = { release ->
+                        scope.launch {
+                            try {
+                                torrentEngine.start()
+                                val magnet = release.magnetUri
+                                    ?: error("This release only has a .torrent link; torrent-file import is not supported yet.")
+                                torrentEngine.addMagnet(magnet, downloadRoot)
+                                selectedTab = 1
+                            } catch (failure: Exception) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    failure.message ?: "Could not add download",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    },
                     modifier = Modifier.padding(innerPadding)
                 )
             } else DiscoverScreen(
@@ -202,7 +226,7 @@ private fun MediaPilotApp(
                 },
                 modifier = Modifier.padding(innerPadding)
             )
-            1 -> DownloadsScreen(modifier = Modifier.padding(innerPadding))
+            1 -> DownloadsScreen(engine = torrentEngine, modifier = Modifier.padding(innerPadding))
             else -> SettingsScreen(
                 apiKey = apiKey,
                 webToken = webToken,
@@ -219,9 +243,8 @@ private fun MediaPilotApp(
 
 
 @Composable
-private fun DownloadsScreen(modifier: Modifier = Modifier) {
+private fun DownloadsScreen(engine: MediaPilotTorrentEngine, modifier: Modifier = Modifier) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val engine = remember { MediaPilotTorrentEngine(queueStore = TorrentQueueStore(java.io.File(context.filesDir, "torrent-queue.properties"))) }
     val scope = rememberCoroutineScope()
     var magnet by remember { mutableStateOf("") }
     var engineStarted by remember { mutableStateOf(false) }
@@ -353,19 +376,42 @@ private fun DownloadsScreen(modifier: Modifier = Modifier) {
                                 } catch (e: Exception) { status = e.message ?: "Torrent control failed." }
                             }
                         }) { Text(if (torrent.paused) "▶ Resume" else "Ⅱ Pause") }
-                        TextButton(enabled = !busy, onClick = {
-                            scope.launch {
-                                try {
-                                    val removed = engine.remove(torrent.id, deleteFiles = false)
-                                    torrents = engine.snapshots()
-                                    status = if (removed) {
-                                        "Torrent removed from queue. Downloaded files were kept."
-                                    } else {
-                                        "Torrent was already absent from the queue."
+                        var showRemoveDialog by remember(torrent.id) { mutableStateOf(false) }
+                        TextButton(enabled = !busy, onClick = { showRemoveDialog = true }) { Text("Remove") }
+                        if (showRemoveDialog) {
+                            AlertDialog(
+                                onDismissRequest = { showRemoveDialog = false },
+                                title = { Text("Remove torrent?") },
+                                text = { Text("What should MediaPilot do with the downloaded data?") },
+                                confirmButton = {
+                                    TextButton(onClick = {
+                                        showRemoveDialog = false
+                                        scope.launch {
+                                            try {
+                                                engine.remove(torrent.id, deleteFiles = true)
+                                                torrents = engine.snapshots()
+                                                status = "Torrent removed and downloaded data deleted."
+                                            } catch (e: Exception) { status = e.message ?: "Could not remove torrent." }
+                                        }
+                                    }) { Text("Delete data") }
+                                },
+                                dismissButton = {
+                                    Row {
+                                        TextButton(onClick = {
+                                            showRemoveDialog = false
+                                            scope.launch {
+                                                try {
+                                                    engine.remove(torrent.id, deleteFiles = false)
+                                                    torrents = engine.snapshots()
+                                                    status = "Torrent removed; downloaded data kept."
+                                                } catch (e: Exception) { status = e.message ?: "Could not remove torrent." }
+                                            }
+                                        }) { Text("Keep data") }
+                                        TextButton(onClick = { showRemoveDialog = false }) { Text("Cancel") }
                                     }
-                                } catch (e: Exception) { status = e.message ?: "Could not remove torrent." }
-                            }
-                        }) { Text("Remove") }
+                                }
+                            )
+                        }
                     }
                 }
             }
