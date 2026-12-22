@@ -49,6 +49,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -100,6 +101,10 @@ class MainActivity : ComponentActivity() {
                         initialApiKey = prefs.getString("tmdb_api_key", "") ?: "",
                         webToken = webToken,
                         initialWebRunning = prefs.getBoolean(MediaPilotWebService.RUNNING_PREF, false),
+                        keepTorrentServiceIdle = prefs.getBoolean(MediaPilotTorrentService.KEEP_IDLE_SERVICE_PREF, false),
+                        onKeepTorrentServiceIdleChange = { enabled ->
+                            prefs.edit().putBoolean(MediaPilotTorrentService.KEEP_IDLE_SERVICE_PREF, enabled).apply()
+                        },
                         onStartWeb = {
                             if (android.os.Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 8787)
@@ -125,6 +130,8 @@ private fun MediaPilotApp(
     initialApiKey: String,
     webToken: String,
     initialWebRunning: Boolean,
+    keepTorrentServiceIdle: Boolean,
+    onKeepTorrentServiceIdleChange: (Boolean) -> Unit,
     onStartWeb: () -> Unit,
     onStopWeb: () -> Unit,
     onSaveApiKey: (String) -> Unit
@@ -271,6 +278,8 @@ private fun MediaPilotApp(
                 apiKey = apiKey,
                 webToken = webToken,
                 webRunning = webRunning,
+                keepTorrentServiceIdle = keepTorrentServiceIdle,
+                onKeepTorrentServiceIdleChange = onKeepTorrentServiceIdleChange,
                 onStartWeb = { onStartWeb(); webRunning = true },
                 onStopWeb = { onStopWeb(); webRunning = false },
                 onApiKeyChange = { apiKey = it },
@@ -787,6 +796,8 @@ private fun SettingsScreen(
     apiKey: String,
     webToken: String,
     webRunning: Boolean,
+    keepTorrentServiceIdle: Boolean,
+    onKeepTorrentServiceIdleChange: (Boolean) -> Unit,
     onStartWeb: () -> Unit,
     onStopWeb: () -> Unit,
     onApiKeyChange: (String) -> Unit,
@@ -883,6 +894,26 @@ private fun SettingsScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Spacer(Modifier.height(18.dp))
+        Text("Downloads", style = MaterialTheme.typography.titleLarge)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("Keep service running when idle", fontWeight = FontWeight.SemiBold)
+                Text(
+                    "When off, the persistent download notification is removed whenever no downloads are active. Active downloads always keep the service in the foreground.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = keepTorrentServiceIdle,
+                onCheckedChange = onKeepTorrentServiceIdleChange
+            )
+        }
         Spacer(Modifier.height(18.dp))
         Text("MediaPilot Web", style = MaterialTheme.typography.titleLarge)
         Text("Start local network search. Other devices on the same Wi-Fi can open this address.", style = MaterialTheme.typography.bodySmall)
