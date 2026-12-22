@@ -165,11 +165,6 @@ fun ProviderSearchScreen(
             }
         }
 
-        if (statuses.isNotEmpty()) {
-            Text("Provider status", style = MaterialTheme.typography.titleMedium)
-            statuses.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-        }
-
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             itemsIndexed(ranked, key = { index, item ->
                 "${item.result.providerId}:" + (item.result.infoHash ?: item.result.magnetUri ?: item.result.torrentUrl ?: "${item.result.releaseTitle}-$index")
