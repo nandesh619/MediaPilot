@@ -13,6 +13,9 @@ import com.frostwire.jlibtorrent.alerts.TrackerErrorAlert
 import com.frostwire.jlibtorrent.alerts.TrackerWarningAlert
 import com.frostwire.jlibtorrent.alerts.TorrentErrorAlert
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -56,6 +59,11 @@ class MediaPilotTorrentEngine(
     private data class ProgressMark(val bytes: Long, val changedAt: Long)
     private val progressMarks = mutableMapOf<String, ProgressMark>()
     private val diagnosticLines = java.util.concurrent.ConcurrentLinkedDeque<String>()
+    @Volatile private var shutdownResumeLatch: CountDownLatch? = null
+    private val shutdownResumePending = ConcurrentHashMap.newKeySet<String>()
+    private fun finishShutdownResume(id: String) {
+        if (shutdownResumePending.remove(id)) shutdownResumeLatch?.countDown()
+    }
     private fun recordDiagnostic(message: String) {
         diagnosticLines.addFirst(message)
         while (diagnosticLines.size > 100) diagnosticLines.pollLast()
@@ -82,7 +90,14 @@ class MediaPilotTorrentEngine(
                 } catch (failure: Exception) {
                     restoreFailures["resume-save"] = failure.message ?: failure.javaClass.simpleName
                     recordDiagnostic("Resume save failed: " + (failure.message ?: failure.javaClass.simpleName))
+                } finally {
+                    runCatching { finishShutdownResume(alert.handle().infoHash().toHex()) }
                 }
+            } else if (alert is SaveResumeDataFailedAlert) {
+                val id = runCatching { alert.handle().infoHash().toHex() }.getOrNull()
+                val detail = alert.error().message()
+                recordDiagnostic("Resume data failed · " + alert.torrentName() + " · " + detail)
+                if (id != null) finishShutdownResume(id)
             } else if (alert is TrackerErrorAlert) {
                 recordDiagnostic("Tracker error · " + alert.torrentName() + " · " + alert.trackerUrl() + " · " + alert.errorMessage())
             } else if (alert is TrackerWarningAlert) {
@@ -328,11 +343,40 @@ class MediaPilotTorrentEngine(
     suspend fun stop() = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             if (started) {
-                session.torrentHandles.forEach { handle ->
-                    if (handle.isValid && handle.status(TorrentHandle.QUERY_NAME).hasMetadata()) {
-                        runCatching { handle.saveResumeData() }
+                val handles = session.torrentHandles.filter { handle ->
+                    handle.isValid && handle.status(TorrentHandle.QUERY_NAME).hasMetadata()
+                }
+                // Pause the session (not individual torrents) so the fast-resume
+                // snapshot reflects data already flushed to disk without persisting
+                // every torrent as user-paused.
+                session.pause()
+                val latch = CountDownLatch(handles.size)
+                shutdownResumeLatch = latch
+                shutdownResumePending.clear()
+                handles.forEach { handle ->
+                    val id = runCatching { handle.infoHash().toHex() }.getOrNull()
+                    if (id == null) {
+                        latch.countDown()
+                    } else {
+                        shutdownResumePending.add(id)
+                        try {
+                            handle.saveResumeData()
+                        } catch (failure: Exception) {
+                            finishShutdownResume(id)
+                            recordDiagnostic("Resume request failed · $id · " +
+                                (failure.message ?: failure.javaClass.simpleName))
+                        }
                     }
                 }
+                if (handles.isNotEmpty()) {
+                    val completed = runCatching { latch.await(8, TimeUnit.SECONDS) }.getOrDefault(false)
+                    if (!completed) {
+                        recordDiagnostic("Shutdown resume save timed out · " +
+                            shutdownResumePending.size + " torrent(s) pending")
+                    }
+                }
+                shutdownResumePending.clear()
+                shutdownResumeLatch = null
                 session.stop()
                 started = false
             }
