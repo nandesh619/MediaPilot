@@ -12,6 +12,9 @@ import java.nio.charset.StandardCharsets
  * Configurable adapter for public HTML torrent providers.
  * Supports direct links in search rows and two-stage details-page links.
  */
+class ProviderResponseValidationException(providerName: String) :
+    IllegalStateException(providerName + " returned an unrecognised search response")
+
 class HtmlTorrentProvider(
     override val id: String,
     override val displayName: String,
@@ -33,6 +36,7 @@ class HtmlTorrentProvider(
         val detailsLink: String? = null,
         val detailMagnetLink: String = "a[href^='magnet:']",
         val detailTorrentLink: String? = null,
+        val emptyResultsMarker: String? = null,
     )
 
     init {
@@ -47,6 +51,7 @@ class HtmlTorrentProvider(
         val url = searchUrl(query)
         require(url.startsWith("https://")) { "Provider search URL must use HTTPS" }
         val document = fetchDocument(url)
+        validateSearchResponse(document)
         val results = mutableListOf<ProviderResult>()
         // Sequential detail lookups are intentionally conservative for public indexers.
         for (row in document.select(selectors.resultRow)) {
@@ -61,6 +66,12 @@ class HtmlTorrentProvider(
             parseDetails(row, fetchDocument(detailUrl))?.let(results::add)
         }
         return results
+    }
+
+    fun validateSearchResponse(document: Document) {
+        if (document.select(selectors.resultRow).isEmpty() &&
+            selectors.emptyResultsMarker?.let(document::selectFirst) == null
+        ) throw ProviderResponseValidationException(displayName)
     }
 
     /** Parses rows with a download link already present in the search result. */
