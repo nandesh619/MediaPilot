@@ -1,6 +1,6 @@
 package app.mediapilot.providers
 
-enum class ProviderHealth { UNKNOWN, HEALTHY, DEGRADED, UNAVAILABLE }
+enum class ProviderHealth { UNKNOWN, HEALTHY, DEGRADED, BLOCKED, UNAVAILABLE }
 
 data class ProviderStatus(
     val providerId: String,
