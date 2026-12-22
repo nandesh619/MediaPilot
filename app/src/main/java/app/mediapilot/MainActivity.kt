@@ -151,6 +151,7 @@ private fun MediaPilotApp(
     var error by remember { mutableStateOf<String?>(null) }
     var searched by remember { mutableStateOf(false) }
     var selectedTitle by remember { mutableStateOf<TmdbTitle?>(null) }
+    var providerLogs by remember { mutableStateOf(emptyList<String>()) }
     val scope = rememberCoroutineScope()
     val tmdbClient = remember { TmdbClient() }
 
@@ -170,7 +171,7 @@ private fun MediaPilotApp(
         },
         bottomBar = {
             NavigationBar(containerColor = Color(0xFF1D2E4B)) {
-                listOf("Discover", "Downloads", "Settings").forEachIndexed { index, label ->
+                listOf("Discover", "Downloads", "Logs", "Settings").forEachIndexed { index, label ->
                     NavigationBarItem(
                         selected = selectedTab == index,
                         onClick = { selectedTab = index },
@@ -186,6 +187,7 @@ private fun MediaPilotApp(
                 ProviderSearchScreen(
                     title = selectedTitle!!,
                     onBack = { selectedTitle = null },
+                    onProviderStatusesChange = { providerLogs = it },
                     onDownload = { release ->
                         scope.launch {
                             try {
@@ -253,6 +255,10 @@ private fun MediaPilotApp(
                     CircularProgressIndicator()
                     Text("Starting download service…")
                 }
+            2 -> LogsScreen(
+                providerLogs = providerLogs,
+                modifier = Modifier.padding(innerPadding)
+            )
             else -> SettingsScreen(
                 apiKey = apiKey,
                 webToken = webToken,
@@ -701,6 +707,36 @@ private fun EmptyStateScreen(title: String, message: String, modifier: Modifier 
     ) {
         Text(title, style = MaterialTheme.typography.headlineMedium)
         Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun LogsScreen(providerLogs: List<String>, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text("Logs", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+        Text(
+            "Provider health and search diagnostics from the most recent release search.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (providerLogs.isEmpty()) {
+            Text(
+                "No provider diagnostics yet. Run a release search from Discover to populate this page.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            providerLogs.forEach { line ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Text(line, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
     }
 }
 
