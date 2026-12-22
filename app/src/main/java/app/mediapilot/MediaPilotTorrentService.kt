@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.app.PendingIntent
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -32,8 +33,12 @@ class MediaPilotTorrentService : Service() {
         serviceScope.launch {
             try {
                 engine?.start()
+                while (true) {
+                    updateDownloadNotification()
+                    kotlinx.coroutines.delay(1000)
+                }
             } catch (_: Exception) {
-                // The Downloads screen surfaces engine startup errors and permits retry.
+                updateNotificationText("Torrent engine needs attention")
             }
         }
     }
@@ -42,12 +47,49 @@ class MediaPilotTorrentService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private suspend fun updateDownloadNotification() {
+        val currentEngine = engine ?: return
+        val torrents = currentEngine.snapshots()
+        val downloading = torrents.count { !it.paused && !it.finished }
+        val rate = currentEngine.downloadRateBytesPerSecond()
+        val text = if (downloading > 0) "$downloading active · ${formatRate(rate)}"
+            else if (torrents.isNotEmpty()) "No active downloads · ${torrents.size} in queue"
+            else "Ready for downloads"
+        updateNotificationText(text)
+    }
+
+    private fun formatRate(bytesPerSecond: Long): String = when {
+        bytesPerSecond >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB/s", bytesPerSecond / (1024.0 * 1024.0))
+        bytesPerSecond >= 1024L -> String.format(java.util.Locale.US, "%.0f KB/s", bytesPerSecond / 1024.0)
+        else -> "$bytesPerSecond B/s"
+    }
+
+    private fun updateNotificationText(text: String) {
+        val openApp = PendingIntent.getActivity(this, 4103,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("MediaPilot · Downloading in background")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$text\nDownloads continue when you leave MediaPilot."))
+            .setContentIntent(openApp)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
+    }
+
     private fun buildNotification(): Notification =
         NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("MediaPilot downloads")
-            .setContentText("Torrent engine is running in the background")
+            .setContentTitle("MediaPilot · Downloading in background")
+            .setContentText("Starting torrent engine…")
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
