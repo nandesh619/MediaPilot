@@ -51,17 +51,21 @@ class MediaPilotTorrentEngine(
                 started = true
                 queueStore.load().forEach { entry ->
                     val alreadyActive = session.torrentHandles.any {
-                        it.isValid && it.infoHash().toHex().equals(entry.id, true)
+                        it.infoHash().toHex().equals(entry.id, true)
                     }
                     if (!alreadyActive) {
                         val directory = File(entry.saveDirectory)
                         if (!directory.exists() && !directory.mkdirs()) {
                             error("Unable to restore download directory: $directory")
                         }
-                        val restored = session.download(entry.magnetUri, directory, TorrentFlags.AUTO_MANAGED)
-                        if (entry.paused && restored.isValid) {
-                            restored.unsetFlags(TorrentFlags.AUTO_MANAGED)
-                            restored.pause()
+                        session.download(entry.magnetUri, directory, TorrentFlags.AUTO_MANAGED)
+                        if (entry.paused) {
+                            session.torrentHandles.firstOrNull {
+                                it.infoHash().toHex().equals(entry.id, true)
+                            }?.let { restored ->
+                                restored.unsetFlags(TorrentFlags.AUTO_MANAGED)
+                                restored.pause()
+                            }
                         }
                     }
                 }
@@ -83,10 +87,13 @@ class MediaPilotTorrentEngine(
                 error("Unable to create download directory: $torrentDirectory")
             }
             require(torrentDirectory.isDirectory) { "Download path is not a directory" }
-            val handle = session.download(magnetUri, torrentDirectory, TorrentFlags.AUTO_MANAGED)
+            session.download(magnetUri, torrentDirectory, TorrentFlags.AUTO_MANAGED)
+            val actualId = session.torrentHandles.firstOrNull {
+                it.infoHash().toHex().equals(torrentId, true)
+            }?.infoHash()?.toHex() ?: torrentId
             queueStore.upsert(
                 TorrentQueueEntry(
-                    id = if (handle.isValid) handle.infoHash().toHex() else torrentId,
+                    id = actualId,
                     magnetUri = magnetUri,
                     saveDirectory = torrentDirectory.absolutePath,
                     paused = false
