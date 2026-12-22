@@ -5,8 +5,11 @@ import com.frostwire.jlibtorrent.SessionManager
 import com.frostwire.jlibtorrent.SessionHandle
 import com.frostwire.jlibtorrent.TorrentFlags
 import com.frostwire.jlibtorrent.TorrentHandle
+import com.frostwire.jlibtorrent.AlertListener
+import com.frostwire.jlibtorrent.alerts.Alert
+import com.frostwire.jlibtorrent.alerts.AlertType
+import com.frostwire.jlibtorrent.alerts.SaveResumeDataAlert
 import java.io.File
-import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -40,16 +43,38 @@ data class TorrentSnapshot(
 
 class MediaPilotTorrentEngine(
     private val session: SessionManager = SessionManager(),
-    private val queueStore: TorrentQueueStore
+    private val queueStore: TorrentQueueStore,
+    private val resumeStore: TorrentResumeStore
 ) {
     private val sessionMutex = Mutex()
     @Volatile private var started = false
     private val restoreFailures = mutableMapOf<String, String>()
+    private val resumeAlertListener = object : AlertListener {
+        override fun types(): IntArray = intArrayOf(
+            AlertType.SAVE_RESUME_DATA.swig(),
+            AlertType.SAVE_RESUME_DATA_FAILED.swig(),
+            AlertType.METADATA_RECEIVED.swig()
+        )
+
+        override fun alert(alert: Alert<*>) {
+            if (alert is SaveResumeDataAlert) {
+                try {
+                    val id = alert.handle().infoHash().toHex()
+                    val bytes = AddTorrentParams.writeResumeData(alert.params()).bencode()
+                    resumeStore.save(id, bytes)
+                    restoreFailures.remove(id)
+                } catch (failure: Exception) {
+                    restoreFailures["resume-save"] = failure.message ?: failure.javaClass.simpleName
+                }
+            }
+        }
+    }
 
     suspend fun start() = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             if (!started) {
                 session.start()
+                session.addListener(resumeAlertListener)
                 started = true
                 val persistedEntries = try {
                     queueStore.load()
@@ -81,7 +106,24 @@ class MediaPilotTorrentEngine(
                             if (!directory.exists() && !directory.mkdirs()) {
                                 error("Unable to restore download directory: $directory")
                             }
-                            session.download(entry.magnetUri, directory, TorrentFlags.AUTO_MANAGED)
+                            val resumeFile = resumeStore.fileFor(canonicalId)
+                            val resumeBytes = resumeStore.load(canonicalId)
+                            val resumeParams = resumeBytes?.let {
+                                runCatching { AddTorrentParams.readResumeData(it) }.getOrNull()
+                            }
+                            val resumeInfo = resumeParams?.torrentInfo()
+                            if (resumeInfo != null && resumeInfo.isValid && resumeFile.isFile) {
+                                session.download(
+                                    resumeInfo,
+                                    directory,
+                                    resumeFile,
+                                    null,
+                                    null,
+                                    TorrentFlags.AUTO_MANAGED
+                                )
+                            } else {
+                                session.download(entry.magnetUri, directory, TorrentFlags.AUTO_MANAGED)
+                            }
                         }
                         if (entry.paused) {
                             session.torrentHandles.firstOrNull {
@@ -124,6 +166,21 @@ class MediaPilotTorrentEngine(
                     paused = false
                 )
             )
+        }
+    }
+
+    /** Requests asynchronous fast-resume snapshots for torrents whose state changed. */
+    suspend fun saveResumeData() = withContext(Dispatchers.IO) {
+        sessionMutex.withLock {
+            if (!started) return@withLock
+            session.torrentHandles.forEach { handle ->
+                if (handle.isValid) {
+                    val status = handle.status(TorrentHandle.QUERY_NAME)
+                    if (status.hasMetadata() && handle.needSaveResumeData()) {
+                        handle.saveResumeData()
+                    }
+                }
+            }
         }
     }
 
