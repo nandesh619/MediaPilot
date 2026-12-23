@@ -43,7 +43,7 @@ object ReleaseMatcher {
             val metadata = ReleaseParser.parse(result.releaseTitle)
             if (!matchesRequestedTitle(result.releaseTitle, preferences.expectedTitle)) return@mapNotNull null
             if (preferences.mediaType == MediaType.MOVIE && preferences.year != null &&
-                !Regex("(?<!\\\\d)" + preferences.year + "(?!\\\\d)").containsMatchIn(result.releaseTitle)
+                !Regex("(?<!\\d)" + preferences.year + "(?!\\d)").containsMatchIn(result.releaseTitle)
             ) return@mapNotNull null
             if (!metadata.resolution.equals(preferences.resolution.trim(), ignoreCase = true)) return@mapNotNull null
             if (preferences.season != null && metadata.season != preferences.season) return@mapNotNull null
