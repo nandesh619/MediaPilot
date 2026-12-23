@@ -56,6 +56,17 @@ class ReleaseMatcherTest {
     }
 
     @Test
+    fun healthierSwarmOutranksBetterAudioCombination() {
+        val betterAudioButWeakSwarm = result("Film.1080p.WEB-DL.English.Hindi", 2, 900, 20)
+        val healthySwarmWithEnglish = result("Film.1080p.WEB-DL.English", 100, 1400, 15)
+        val ranked = ReleaseMatcher.rank(
+            listOf(betterAudioButWeakSwarm, healthySwarmWithEnglish),
+            ReleaseMatchPreferences("1080p", "English", originalLanguage = "ko")
+        )
+        assertEquals(healthySwarmWithEnglish, ranked.first().result)
+    }
+
+    @Test
     fun filtersToExactRequestedTvEpisode() {
         val results = listOf(
             result("Show.S02E04.1080p.WEB-DL.Hindi", 50, 800),
