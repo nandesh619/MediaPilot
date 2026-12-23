@@ -480,11 +480,45 @@ private fun DownloadsScreen(engine: MediaPilotTorrentEngine, modifier: Modifier 
             }
         }
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Queue", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f))
-                Text(status, style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Queue", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f))
+                    Text(status, style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        enabled = !busy && torrents.any { !it.paused && !it.finished },
+                        onClick = {
+                            busy = true
+                            scope.launch {
+                                try {
+                                    engine.pauseAll()
+                                    torrents = engine.snapshots()
+                                    status = "All active torrents paused"
+                                } catch (e: Exception) {
+                                    status = e.message ?: "Could not pause queue"
+                                } finally { busy = false }
+                            }
+                        }
+                    ) { Text("Pause all") }
+                    OutlinedButton(
+                        enabled = !busy && torrents.any { it.paused },
+                        onClick = {
+                            busy = true
+                            scope.launch {
+                                try {
+                                    engine.resumeAll()
+                                    torrents = engine.snapshots()
+                                    status = "Paused torrents resumed"
+                                } catch (e: Exception) {
+                                    status = e.message ?: "Could not resume queue"
+                                } finally { busy = false }
+                            }
+                        }
+                    ) { Text("Resume all") }
+                }
             }
         }
         if (torrents.isEmpty()) {
