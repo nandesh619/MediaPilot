@@ -38,6 +38,11 @@ class ImportJobStateMachineTest {
     }
 
     @Test
+    fun reviewedJobCanCompleteAfterExternalVerification() {
+        assertTrue(ImportJobStateMachine.canTransition(ImportJobState.NEEDS_REVIEW, ImportJobState.COMPLETED))
+    }
+
+    @Test
     fun queuedJobRemainsQueuedAfterRestart() {
         assertEquals(null, ImportJobStateMachine.recoveryStateAfterProcessDeath(ImportJobState.QUEUED))
     }
