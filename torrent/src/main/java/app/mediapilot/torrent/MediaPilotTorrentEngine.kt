@@ -115,9 +115,30 @@ class MediaPilotTorrentEngine(
     suspend fun start() = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             if (!started) {
-                session.start()
-                session.addListener(resumeAlertListener)
-                started = true
+                // Treat native startup and listener registration as one guarded
+                // initialization step. If either throws after libtorrent has partially
+                // initialized, attempt native teardown even though started is still false.
+                try {
+                    session.start()
+                    session.addListener(resumeAlertListener)
+                    started = true
+                } catch (startupFailure: Exception) {
+                    try {
+                        session.stop()
+                    } catch (cleanupFailure: Exception) {
+                        startupFailure.addSuppressed(cleanupFailure)
+                        recordDiagnostic(
+                            "Partial session startup cleanup failed: " +
+                                (cleanupFailure.message ?: cleanupFailure.javaClass.simpleName)
+                        )
+                    } finally {
+                        started = false
+                    }
+                    throw IllegalStateException(
+                        "Unable to start torrent session",
+                        startupFailure
+                    )
+                }
                 val persistedEntries = try {
                     queueStore.load()
                 } catch (failure: Exception) {
@@ -380,42 +401,49 @@ class MediaPilotTorrentEngine(
     suspend fun stop() = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             if (started) {
-                val handles = session.torrentHandles.filter { handle ->
-                    handle.isValid && handle.status(TorrentHandle.QUERY_NAME).hasMetadata()
-                }
-                // Pause the session (not individual torrents) so the fast-resume
-                // snapshot reflects data already flushed to disk without persisting
-                // every torrent as user-paused.
-                session.pause()
-                val latch = CountDownLatch(handles.size)
-                shutdownResumeLatch = latch
-                shutdownResumePending.clear()
-                handles.forEach { handle ->
-                    val id = runCatching { handle.infoHash().toHex() }.getOrNull()
-                    if (id == null) {
-                        latch.countDown()
-                    } else {
-                        shutdownResumePending.add(id)
-                        try {
-                            handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
-                        } catch (failure: Exception) {
-                            finishShutdownResume(id)
-                            recordDiagnostic("Resume request failed · $id · " +
-                                (failure.message ?: failure.javaClass.simpleName))
+                try {
+                    val handles = session.torrentHandles.filter { handle ->
+                        handle.isValid && handle.status(TorrentHandle.QUERY_NAME).hasMetadata()
+                    }
+                    // Pause the session (not individual torrents) so fast-resume snapshots
+                    // do not persist every torrent as user-paused.
+                    session.pause()
+                    val latch = CountDownLatch(handles.size)
+                    shutdownResumeLatch = latch
+                    shutdownResumePending.clear()
+                    handles.forEach { handle ->
+                        val id = runCatching { handle.infoHash().toHex() }.getOrNull()
+                        if (id == null) {
+                            latch.countDown()
+                        } else {
+                            shutdownResumePending.add(id)
+                            try {
+                                handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
+                            } catch (failure: Exception) {
+                                finishShutdownResume(id)
+                                recordDiagnostic("Resume request failed · $id · " +
+                                    (failure.message ?: failure.javaClass.simpleName))
+                            }
                         }
                     }
-                }
-                if (handles.isNotEmpty()) {
-                    val completed = runCatching { latch.await(8, TimeUnit.SECONDS) }.getOrDefault(false)
-                    if (!completed) {
-                        recordDiagnostic("Shutdown resume save timed out · " +
-                            shutdownResumePending.size + " torrent(s) pending")
+                    if (handles.isNotEmpty()) {
+                        val completed = runCatching { latch.await(8, TimeUnit.SECONDS) }.getOrDefault(false)
+                        if (!completed) {
+                            recordDiagnostic("Shutdown resume save timed out · " +
+                                shutdownResumePending.size + " torrent(s) pending")
+                        }
+                    }
+                } finally {
+                    shutdownResumePending.clear()
+                    shutdownResumeLatch = null
+                    // Always attempt to stop the native session and clear the state flag.
+                    // Otherwise the service recovery loop would call start() on a dead session.
+                    try {
+                        session.stop()
+                    } finally {
+                        started = false
                     }
                 }
-                shutdownResumePending.clear()
-                shutdownResumeLatch = null
-                session.stop()
-                started = false
             }
         }
     }
