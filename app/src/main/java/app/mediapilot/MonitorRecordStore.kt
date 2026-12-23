@@ -1,0 +1,83 @@
+package app.mediapilot
+
+import android.content.Context
+import androidx.work.WorkManager
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Serializes monitor-record transitions shared by RSS and retry workers.
+ * SharedPreferences writes are committed while holding one process-wide lock,
+ * so two workers cannot both claim the same wanted title.
+ */
+internal object MonitorRecordStore {
+    private val lock = Any()
+
+    private fun records(context: Context): Pair<android.content.SharedPreferences, JSONArray> {
+        val prefs = context.getSharedPreferences(MonitoringWorker.PREFS, Context.MODE_PRIVATE)
+        return prefs to JSONArray(prefs.getString(MonitoringWorker.KEY_RECORDS, "[]"))
+    }
+
+    fun claimForGrab(context: Context, id: String, releaseTitle: String): Boolean = synchronized(lock) {
+        val (prefs, rows) = records(context)
+        val row = (0 until rows.length()).map { rows.optJSONObject(it) }
+            .firstOrNull { it?.optString("id") == id } ?: return@synchronized false
+        if (!row.optBoolean("monitored", true)) return@synchronized false
+        if (row.optString("state") in setOf("download_queued", "download_started")) return@synchronized false
+        row.put("state", "download_queued")
+            .put("last_message", "Claimed: $releaseTitle")
+            .put("last_checked_at", System.currentTimeMillis())
+        prefs.edit().putString(MonitoringWorker.KEY_RECORDS, rows.toString()).commit()
+    }
+
+    fun finishGrab(context: Context, id: String, success: Boolean, message: String) {
+        synchronized(lock) {
+            val (prefs, rows) = records(context)
+            val row = (0 until rows.length()).map { rows.optJSONObject(it) }
+                .firstOrNull { it?.optString("id") == id } ?: return
+            if (row.optString("state") != "download_queued") return
+            row.put("state", if (success) "download_started" else "waiting")
+                .put("last_message", message)
+                .put("last_checked_at", System.currentTimeMillis())
+            prefs.edit().putString(MonitoringWorker.KEY_RECORDS, rows.toString()).commit()
+        }
+        if (success) {
+            WorkManager.getInstance(context).cancelUniqueWork("mediapilot-monitor-$id")
+        } else {
+            MonitoringWorker.schedule(context, id, 6)
+        }
+    }
+
+    fun update(context: Context, id: String, state: String, message: String, attempts: Int? = null) {
+        synchronized(lock) {
+            val (prefs, rows) = records(context)
+            val row = (0 until rows.length()).map { rows.optJSONObject(it) }
+                .firstOrNull { it?.optString("id") == id } ?: return
+            row.put("state", state).put("last_message", message)
+                .put("last_checked_at", System.currentTimeMillis())
+            if (attempts != null) row.put("attempts", attempts)
+            prefs.edit().putString(MonitoringWorker.KEY_RECORDS, rows.toString()).commit()
+        }
+    }
+
+    fun saveAndSchedule(context: Context, item: JSONObject) {
+        val id = item.getString("id")
+        synchronized(lock) {
+            val (prefs, rows) = records(context)
+            var replaced = false
+            for (i in 0 until rows.length()) {
+                if (rows.optJSONObject(i)?.optString("id") == id) {
+                    rows.put(i, item)
+                    replaced = true
+                    break
+                }
+            }
+            if (!replaced) rows.put(item)
+            check(prefs.edit().putString(MonitoringWorker.KEY_RECORDS, rows.toString()).commit()) {
+                "Unable to persist wanted-title monitor"
+            }
+        }
+        MonitoringWorker.schedule(context, id, 6)
+        RssMonitorWorker.ensureScheduled(context)
+    }
+}
