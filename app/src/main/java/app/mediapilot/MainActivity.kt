@@ -232,6 +232,25 @@ private fun MediaPilotApp(
                             try {
                                 val engine = torrentEngine ?: error("Download service is still starting. Try again.")
                                 engine.start()
+                                val libraryPrefs = context.getSharedPreferences("mediapilot_library", android.content.Context.MODE_PRIVATE)
+                                val libraryRows = org.json.JSONArray(libraryPrefs.getString("titles", "[]"))
+                                val libraryId = "${selectedTitle!!.mediaType.name.lowercase()}-${selectedTitle!!.id}"
+                                val libraryEntry = org.json.JSONObject()
+                                    .put("id", libraryId)
+                                    .put("title", selectedTitle!!.title)
+                                    .put("type", if (selectedTitle!!.mediaType == TmdbMediaType.MOVIE) "movie" else "tv")
+                                    .put("year", selectedTitle!!.year ?: "")
+                                    .put("poster", selectedTitle!!.posterUrl ?: "")
+                                var replaced = false
+                                for (i in 0 until libraryRows.length()) {
+                                    if (libraryRows.optJSONObject(i)?.optString("id") == libraryId) {
+                                        libraryRows.put(i, libraryEntry)
+                                        replaced = true
+                                        break
+                                    }
+                                }
+                                if (!replaced) libraryRows.put(libraryEntry)
+                                libraryPrefs.edit().putString("titles", libraryRows.toString()).apply()
                                 val magnet = release.magnetUri
                                     ?: error("This release only has a .torrent link; torrent-file import is not supported yet.")
                                 engine.addMagnet(magnet, downloadRoot)
