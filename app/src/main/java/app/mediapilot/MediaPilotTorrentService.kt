@@ -12,10 +12,16 @@ import androidx.core.app.NotificationCompat
 import app.mediapilot.library.ImportJobStore
 import app.mediapilot.torrent.MediaPilotTorrentEngine
 import app.mediapilot.torrent.TorrentQueueStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Process-lifetime owner for the libtorrent session. The Activity only observes
@@ -32,45 +38,75 @@ class MediaPilotTorrentService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification())
         foregroundActive = true
         importJobStore = ImportJobStore(this)
-        engine = MediaPilotTorrentEngine(
+        val currentEngine = MediaPilotTorrentEngine(
             queueStore = TorrentQueueStore(java.io.File(filesDir, "torrent-queue.properties")),
             resumeStore = app.mediapilot.torrent.TorrentResumeStore(java.io.File(filesDir, "torrent-resume"))
         )
+        engine = currentEngine
+
         serviceScope.launch {
+            // Recover the journal once. The engine itself can then be restarted after
+            // transient start/monitoring failures without reopening the SQLite store.
             try {
-                val recovered = importJobStore.recoverInterruptedJobs()
-                if (recovered > 0) updateNotificationText("$recovered interrupted import(s) need review")
+                importJobStore.recoverInterruptedJobs()
             } catch (failure: Exception) {
                 updateNotificationText("Import recovery needs attention: " +
                     (failure.message ?: failure.javaClass.simpleName))
             }
-            try {
-                engine?.start()
-                var lastResumeSaveAt = 0L
-                while (true) {
-                    val torrents = engine?.snapshots().orEmpty()
-                    val activeDownloads = torrents.count { !it.paused && !it.finished }
-                    val keepIdle = getSharedPreferences("mediapilot", MODE_PRIVATE)
-                        .getBoolean(KEEP_IDLE_SERVICE_PREF, false)
-                    if (activeDownloads > 0 || keepIdle) {
-                        if (!foregroundActive) {
-                            startForeground(NOTIFICATION_ID, buildNotification())
-                            foregroundActive = true
+
+            var retryDelayMs = INITIAL_RETRY_DELAY_MS
+            var lastResumeSaveAt = 0L
+            var healthySince = 0L
+            while (currentCoroutineContext().isActive) {
+                try {
+                    currentEngine.start()
+                    healthySince = System.currentTimeMillis()
+                    while (currentCoroutineContext().isActive) {
+                        val torrents = currentEngine.snapshots()
+                        val activeDownloads = torrents.count { !it.paused && !it.finished }
+                        val keepIdle = getSharedPreferences("mediapilot", MODE_PRIVATE)
+                            .getBoolean(KEEP_IDLE_SERVICE_PREF, false)
+                        if (activeDownloads > 0 || keepIdle) {
+                            if (!foregroundActive) {
+                                startForeground(NOTIFICATION_ID, buildNotification())
+                                foregroundActive = true
+                            }
+                            updateDownloadNotification(torrents)
+                        } else if (foregroundActive) {
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            foregroundActive = false
                         }
-                        updateDownloadNotification(torrents)
-                    } else if (foregroundActive) {
-                        stopForeground(STOP_FOREGROUND_REMOVE)
-                        foregroundActive = false
+                        val now = System.currentTimeMillis()
+                        if (now - healthySince >= HEALTHY_RESET_INTERVAL_MS) {
+                            retryDelayMs = INITIAL_RETRY_DELAY_MS
+                        }
+                        if (now - lastResumeSaveAt >= RESUME_SAVE_INTERVAL_MS) {
+                            currentEngine.saveResumeData()
+                            lastResumeSaveAt = now
+                        }
+                        delay(MONITOR_INTERVAL_MS)
                     }
-                    val now = System.currentTimeMillis()
-                    if (now - lastResumeSaveAt >= 60_000L) {
-                        engine?.saveResumeData()
-                        lastResumeSaveAt = now
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    // Keep the service in the foreground while recovering. Do not
+                    // create another engine/session; retry the same owner instance.
+                    if (!foregroundActive) {
+                        startForeground(NOTIFICATION_ID, buildNotification())
+                        foregroundActive = true
                     }
-                    kotlinx.coroutines.delay(1000)
+                    val detail = failure.message ?: failure.javaClass.simpleName
+                    updateNotificationText("Torrent engine recovering: $detail")
+                    // Tear down a partially failed session before retrying start().
+                    // stop() resets the engine's started flag even if native shutdown reports an error.
+                    runCatching { currentEngine.stop() }
+                        .onFailure { stopFailure ->
+                            updateNotificationText("Torrent recovery shutdown warning: " +
+                                (stopFailure.message ?: stopFailure.javaClass.simpleName))
+                        }
+                    delay(retryDelayMs)
+                    retryDelayMs = (retryDelayMs * 2).coerceAtMost(MAX_RETRY_DELAY_MS)
                 }
-            } catch (_: Exception) {
-                updateNotificationText("Torrent engine needs attention")
             }
         }
     }
@@ -79,10 +115,29 @@ class MediaPilotTorrentService : Service() {
 
     override fun onDestroy() {
         val scopeJob = serviceScope.coroutineContext[kotlinx.coroutines.Job]
+        // Stop new monitor/save calls before taking the engine mutex for shutdown.
         scopeJob?.cancel()
-        if (::importJobStore.isInitialized) {
-            if (scopeJob != null) scopeJob.invokeOnCompletion { importJobStore.close() }
-            else importJobStore.close()
+        val currentEngine = engine
+        engine = null
+        if (::importJobStore.isInitialized && scopeJob != null) {
+            // Close the journal only after its recovery coroutine has completed.
+            scopeJob.invokeOnCompletion { importJobStore.close() }
+        } else if (::importJobStore.isInitialized) {
+            importJobStore.close()
+        }
+        if (currentEngine != null) {
+            // Never block Android's main thread in Service.onDestroy(). Keep shutdown
+            // on a dedicated thread so fast-resume alerts can be collected without ANR risk.
+            Thread({
+                runBlocking(Dispatchers.IO) {
+                    withTimeoutOrNull(SERVICE_SHUTDOWN_TIMEOUT_MS) {
+                        runCatching { currentEngine.stop() }
+                    }
+                }
+            }, "MediaPilot-engine-shutdown").apply {
+                isDaemon = false
+                start()
+            }
         }
         super.onDestroy()
     }
@@ -149,6 +204,12 @@ class MediaPilotTorrentService : Service() {
     companion object {
         private const val CHANNEL_ID = "mediapilot_downloads"
         private const val NOTIFICATION_ID = 4102
+        private const val MONITOR_INTERVAL_MS = 1_000L
+        private const val RESUME_SAVE_INTERVAL_MS = 60_000L
+        private const val INITIAL_RETRY_DELAY_MS = 2_000L
+        private const val MAX_RETRY_DELAY_MS = 60_000L
+        private const val HEALTHY_RESET_INTERVAL_MS = 30_000L
+        private const val SERVICE_SHUTDOWN_TIMEOUT_MS = 10_000L
         const val KEEP_IDLE_SERVICE_PREF = "keep_torrent_service_idle"
 
         @Volatile
