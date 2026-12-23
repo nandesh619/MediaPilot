@@ -58,6 +58,7 @@ dependencies {
     implementation(project(":indexer"))
     implementation(project(":torrent"))
     implementation("androidx.core:core-ktx:1.16.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("io.ktor:ktor-server-core-jvm:2.3.12")
     implementation("io.ktor:ktor-server-cio-jvm:2.3.12")
     implementation("androidx.activity:activity-compose:1.10.1")
