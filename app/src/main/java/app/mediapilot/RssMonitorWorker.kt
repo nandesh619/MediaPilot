@@ -62,10 +62,14 @@ class RssMonitorWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 )
                 var engine = MediaPilotTorrentService.engine
                 repeat(20) { if (engine == null) { delay(500); engine = MediaPilotTorrentService.engine } }
-                engine?.addMagnet(best.result.magnetUri!!, File(applicationContext.filesDir, "downloads"))
+                val readyEngine = engine ?: error("Torrent engine did not become ready; RSS match will be retried")
+                readyEngine.addMagnet(best.result.magnetUri!!, File(applicationContext.filesDir, "downloads"))
+                // Persist immediately after the queue accepts the magnet. This prevents
+                // a later candidate failure from causing this successful add to repeat.
                 record.put("state", "download_started")
-                    .put("last_message", "RSS match: " + best.result.releaseTitle)
+                    .put("last_message", "RSS match queued: " + best.result.releaseTitle)
                     .put("last_checked_at", System.currentTimeMillis())
+                prefs.edit().putString(MonitoringWorker.KEY_RECORDS, records.toString()).apply()
             }
             prefs.edit().putString(MonitoringWorker.KEY_RECORDS, records.toString())
                 .putLong(PREF_LAST_SUCCESS, System.currentTimeMillis()).apply()
