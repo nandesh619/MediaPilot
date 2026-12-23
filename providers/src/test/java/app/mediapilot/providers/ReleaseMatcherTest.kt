@@ -80,4 +80,42 @@ class ReleaseMatcherTest {
         assertEquals(2, ranked.size)
         assertEquals("Show.S02E05.1080p.WEB-DL.Hindi", ranked.first().result.releaseTitle)
     }
+    @Test
+    fun automaticMovieMatchRequiresWholeTitleAndExactYear() {
+        val results = listOf(
+            result("The English Patient 1996 1080p WEB-DL Hindi", 50, 900),
+            result("The English Patient 2001 1080p WEB-DL Hindi", 100, 700),
+            result("The English Patients 1996 1080p WEB-DL Hindi", 100, 600),
+            result("The English Patient 1996 720p WEB-DL Hindi", 100, 500),
+        )
+        val ranked = ReleaseMatcher.rank(
+            results,
+            ReleaseMatchPreferences(
+                "1080p", "Hindi",
+                expectedTitle = "The English Patient",
+                year = 1996,
+                mediaType = MediaType.MOVIE
+            )
+        )
+        assertEquals(1, ranked.size)
+        assertEquals("The English Patient 1996 1080p WEB-DL Hindi", ranked.single().result.releaseTitle)
+    }
+
+    @Test
+    fun wholeTokenTitleDoesNotMatchLongerWord() {
+        val results = listOf(
+            result("Young Sheldon S01E01 1080p WEB-DL Hindi", 100, 900),
+            result("You S01E01 1080p WEB-DL Hindi", 50, 800),
+        )
+        val ranked = ReleaseMatcher.rank(
+            results,
+            ReleaseMatchPreferences(
+                "1080p", "Hindi", season = 1, episode = 1,
+                expectedTitle = "You", mediaType = MediaType.TV
+            )
+        )
+        assertEquals(1, ranked.size)
+        assertEquals("You S01E01 1080p WEB-DL Hindi", ranked.single().result.releaseTitle)
+    }
+
 }
