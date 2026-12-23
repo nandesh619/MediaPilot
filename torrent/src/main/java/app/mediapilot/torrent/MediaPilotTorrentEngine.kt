@@ -115,9 +115,30 @@ class MediaPilotTorrentEngine(
     suspend fun start() = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             if (!started) {
-                session.start()
-                session.addListener(resumeAlertListener)
-                started = true
+                // Treat native startup and listener registration as one guarded
+                // initialization step. If either throws after libtorrent has partially
+                // initialized, attempt native teardown even though started is still false.
+                try {
+                    session.start()
+                    session.addListener(resumeAlertListener)
+                    started = true
+                } catch (startupFailure: Exception) {
+                    try {
+                        session.stop()
+                    } catch (cleanupFailure: Exception) {
+                        startupFailure.addSuppressed(cleanupFailure)
+                        recordDiagnostic(
+                            "Partial session startup cleanup failed: " +
+                                (cleanupFailure.message ?: cleanupFailure.javaClass.simpleName)
+                        )
+                    } finally {
+                        started = false
+                    }
+                    throw IllegalStateException(
+                        "Unable to start torrent session",
+                        startupFailure
+                    )
+                }
                 val persistedEntries = try {
                     queueStore.load()
                 } catch (failure: Exception) {
