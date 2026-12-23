@@ -178,7 +178,27 @@ class MediaPilotWebService : Service() {
                             )
                             val best = ranked.firstOrNull { it.languageVerified && !it.result.magnetUri.isNullOrBlank() }
                                 ?: run {
-                                    call.respond(HttpStatusCode.NotFound, "No suitable release with verified audio and a magnet link was found. Nothing was downloaded.")
+                                    val monitorId = java.util.UUID.randomUUID().toString()
+                                    val monitored = JSONObject()
+                                        .put("id", monitorId)
+                                        .put("title", title)
+                                        .put("type", type)
+                                        .put("category", category.name.lowercase())
+                                        .put("resolution", resolution)
+                                        .put("language", language)
+                                        .put("original_language", originalLanguage ?: "")
+                                        .put("year", year ?: 0)
+                                        .put("monitored", true)
+                                        .put("attempts", 0)
+                                        .put("state", "waiting")
+                                        .put("created_at", System.currentTimeMillis())
+                                    MonitoringWorker.saveAndSchedule(this@MediaPilotWebService, monitored)
+                                    call.respondText(
+                                        JSONObject().put("status", "monitored")
+                                            .put("message", "No suitable release found. MediaPilot will search again automatically.")
+                                            .put("monitor_id", monitorId).toString(),
+                                        ContentType.Application.Json
+                                    )
                                     return@post
                                 }
                             engine.addMagnet(best.result.magnetUri!!, File(filesDir, "downloads"))
