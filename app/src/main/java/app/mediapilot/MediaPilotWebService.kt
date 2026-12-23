@@ -142,6 +142,59 @@ class MediaPilotWebService : Service() {
                             call.respond(HttpStatusCode.BadGateway, error.message ?: "Release search failed")
                         }
                     }
+                    post("/api/auto-download") {
+                        if (!requireAuthorization(call)) return@post
+                        try {
+                            val body = JSONObject(call.receiveText())
+                            val title = body.optString("title").trim()
+                            val type = body.optString("type")
+                            val resolution = body.optString("resolution")
+                            val language = body.optString("language")
+                            val originalLanguage = body.optString("original_language").takeIf { it.isNotBlank() }
+                            val year = body.optString("year").toIntOrNull()
+                            val category = IndexerCategory.fromApi(body.optString("category").ifBlank { type })
+                            if (title.isBlank() || type !in listOf("movie", "tv") || category == null ||
+                                resolution !in listOf("2160p", "1080p", "720p", "576p", "480p") ||
+                                language !in listOf("English", "Hindi")) {
+                                call.respond(HttpStatusCode.BadRequest, "Invalid title, category, resolution or audio preference")
+                                return@post
+                            }
+                            val engine = MediaPilotTorrentService.engine
+                                ?: run {
+                                    call.respond(HttpStatusCode.ServiceUnavailable, "Torrent service is starting. Try again shortly.")
+                                    return@post
+                                }
+                            val mediaType = if (type == "movie") MediaType.MOVIE else MediaType.TV
+                            val providers = IndexerCatalog.builtIn().providersFor(category)
+                                .filter { mediaType in it.supportedMedia }
+                            val coordinator = ProviderSearchCoordinator(providers)
+                            val found = mutableListOf<ProviderResult>()
+                            coordinator.search(MediaQuery(title, year, mediaType)).collect { event ->
+                                if (event is ProviderSearchEvent.Results) found.addAll(event.results)
+                            }
+                            val ranked = ReleaseMatcher.rank(
+                                found,
+                                ReleaseMatchPreferences(resolution, language, originalLanguage = originalLanguage)
+                            )
+                            val best = ranked.firstOrNull { it.languageVerified && !it.result.magnetUri.isNullOrBlank() }
+                                ?: run {
+                                    call.respond(HttpStatusCode.NotFound, "No suitable release with verified audio and a magnet link was found. Nothing was downloaded.")
+                                    return@post
+                                }
+                            engine.addMagnet(best.result.magnetUri!!, File(filesDir, "downloads"))
+                            call.respondText(
+                                JSONObject().put("status", "added")
+                                    .put("title", best.result.releaseTitle)
+                                    .put("provider", best.result.providerId)
+                                    .put("resolution", best.metadata.resolution)
+                                    .put("language", best.languageReason)
+                                    .toString(),
+                                ContentType.Application.Json
+                            )
+                        } catch (error: Exception) {
+                            call.respond(HttpStatusCode.BadGateway, error.message ?: "Could not find or add the best release")
+                        }
+                    }
                     post("/api/download") {
                         if (!requireAuthorization(call)) return@post
                         try {
@@ -329,17 +382,17 @@ async function showDetails(id,type){
   const controls=document.createElement('div');controls.className='release-controls';
   const quality=document.createElement('select');['2160p','1080p','720p','576p','480p'].forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=v;quality.append(o)});quality.value='1080p';
   const audio=document.createElement('select');['English','Hindi'].forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=v;audio.append(o)});
-  const find=document.createElement('button');find.className='primary';find.textContent='Search releases';
+  const find=document.createElement('button');find.className='primary';find.textContent='Download';
   const releaseStatus=document.createElement('p');releaseStatus.className='muted';
   const releaseList=document.createElement('div');releaseList.className='release-list';
   controls.append(quality,audio,find);releasePanel.append(releaseTitle,controls,releaseStatus,releaseList);
-  find.addEventListener('click',async()=>{find.disabled=true;releaseList.replaceChildren();releaseStatus.textContent='Searching built-in torrent providers…';try{
-   const params=new URLSearchParams({title:titleName(d,type),type,resolution:quality.value,language:audio.value,original_language:d.original_language||'',year:(d.release_date||d.first_air_date||'').slice(0,4)});
-   const data=await api('/api/releases?'+params.toString());const rows=data.results||[];releaseStatus.textContent=rows.length+' matching releases · '+(data.provider_status||[]).filter(x=>x.health==='healthy').length+' providers healthy';
-   rows.forEach(r=>{const card=document.createElement('article');card.className='release-card';const name=document.createElement('b');name.textContent=r.title;const meta=document.createElement('p');meta.className='muted';meta.textContent=[r.provider,r.resolution,r.source,r.language_reason,r.seeders+' seeders',r.size_bytes?((r.size_bytes/1073741824).toFixed(2)+' GB'):'Size unknown'].filter(Boolean).join(' · ');card.append(name,meta);
-    if(r.magnet){const add=document.createElement('button');add.className='primary';add.textContent='Download';add.addEventListener('click',async()=>{add.disabled=true;try{await fetch('/api/download',{method:'POST',headers:{'Content-Type':'application/json','X-MediaPilot-Token':token.value.trim()},body:JSON.stringify({magnet:r.magnet})}).then(async res=>{if(!res.ok)throw Error(await res.text());return res.json()});add.textContent='Added to downloads'}catch(e){add.disabled=false;releaseStatus.textContent=e.message}});card.append(add)}else{const note=document.createElement('span');note.className='muted';note.textContent='Torrent file link only — direct import not yet supported';card.append(note)}releaseList.append(card)});
-   if(!rows.length)releaseStatus.textContent='No eligible results. Try another resolution or audio preference.';
-  }catch(e){releaseStatus.textContent=e.message}finally{find.disabled=false}});
+  find.addEventListener('click',async()=>{find.disabled=true;find.textContent='Finding best match…';releaseList.replaceChildren();releaseStatus.textContent='Searching providers and selecting the best suitable release…';try{
+   const response=await fetch('/api/auto-download',{method:'POST',headers:{'Content-Type':'application/json','X-MediaPilot-Token':token.value.trim()},body:JSON.stringify({title:titleName(d,type),type,resolution:quality.value,language:audio.value,original_language:d.original_language||'',year:(d.release_date||d.first_air_date||'').slice(0,4)})});
+   const data=await response.json().catch(()=>({}));
+   if(!response.ok)throw Error(data.message||data.error||'No suitable release found');
+   releaseStatus.textContent='Added to downloads: '+data.title+' · '+data.provider+' · '+(data.resolution||quality.value)+' · '+(data.language||audio.value);
+   find.textContent='Added to downloads';
+  }catch(e){releaseStatus.textContent=e.message;find.textContent='Try download again'}finally{find.disabled=false}});
 
   const back=document.createElement('button');back.textContent='← Back to results';back.addEventListener('click',()=>{section.classList.add('hidden');$('#resultsSection').classList.remove('hidden')});
   info.append(h,meta,genres,overview,releasePanel,back);wrap.append(img,info);section.append(wrap);
