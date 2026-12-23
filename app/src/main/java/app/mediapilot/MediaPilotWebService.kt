@@ -410,8 +410,7 @@ async function showDetails(id,type){
    const response=await fetch('/api/auto-download',{method:'POST',headers:{'Content-Type':'application/json','X-MediaPilot-Token':token.value.trim()},body:JSON.stringify({title:titleName(d,type),type,resolution:quality.value,language:audio.value,original_language:d.original_language||'',year:(d.release_date||d.first_air_date||'').slice(0,4)})});
    const data=await response.json().catch(()=>({}));
    if(!response.ok)throw Error(data.message||data.error||'No suitable release found');
-   releaseStatus.textContent='Added to downloads: '+data.title+' · '+data.provider+' · '+(data.resolution||quality.value)+' · '+(data.language||audio.value);
-   find.textContent='Added to downloads';
+   if(data.status==='monitored'){releaseStatus.textContent='No suitable release yet. This title is now monitored; MediaPilot will retry automatically.';find.textContent='Monitoring enabled'}else{releaseStatus.textContent='Added to downloads: '+data.title+' · '+data.provider+' · '+(data.resolution||quality.value)+' · '+(data.language||audio.value);find.textContent='Added to downloads'}
   }catch(e){releaseStatus.textContent=e.message;find.textContent='Try download again'}finally{find.disabled=false}});
 
   const back=document.createElement('button');back.textContent='← Back to results';back.addEventListener('click',()=>{section.classList.add('hidden');$('#resultsSection').classList.remove('hidden')});
