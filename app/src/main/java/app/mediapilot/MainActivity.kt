@@ -254,6 +254,13 @@ private fun MediaPilotApp(
                                 val magnet = release.magnetUri
                                     ?: error("This release only has a .torrent link; torrent-file import is not supported yet.")
                                 engine.addMagnet(magnet, downloadRoot)
+                                MonitorRecordStore.markManualGrab(
+                                    context,
+                                    selectedTitle!!.title,
+                                    if (selectedTitle!!.mediaType == TmdbMediaType.MOVIE) "movie" else "tv",
+                                    selectedTitle!!.year,
+                                    release.releaseTitle
+                                )
                                 selectedTab = 1
                             } catch (failure: Exception) {
                                 android.widget.Toast.makeText(
