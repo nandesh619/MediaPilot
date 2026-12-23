@@ -192,7 +192,7 @@ header{position:sticky;top:0;z-index:5;background:#10151fee;backdrop-filter:blur
 nav{display:flex;gap:8px;overflow:auto;margin-top:14px}nav button,.chip{background:transparent;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:9px 15px;white-space:nowrap}
 nav button.active,.primary{background:var(--accent);color:#152033;border-color:var(--accent)}
 main{max-width:1180px;margin:auto;padding:24px 18px 60px}.hero{padding:22px;border-radius:20px;background:linear-gradient(120deg,#243b56,#20283b 65%,#29334a);margin-bottom:26px}
-h1{font-size:clamp(27px,5vw,42px);margin:0 0 8px;letter-spacing:-1px}.muted{color:var(--muted)}.search{display:flex;gap:9px;margin-top:18px;flex-wrap:wrap}
+h1{font-size:clamp(27px,5vw,42px);margin:0 0 8px;letter-spacing:-1px}.muted{color:var(--muted)}.search{display:flex;gap:9px;margin-top:18px;flex-wrap:wrap}.search #q{order:1;flex:1;min-width:180px}.search #type{order:2;min-width:125px}.search .primary{order:3}.filter-row{display:flex;align-items:center;gap:9px;margin-top:12px;color:var(--muted);font-size:14px}.filter-row input{min-width:auto;accent-color:var(--accent)}
 input,select{background:#111a28;border:1px solid var(--line);color:white;border-radius:11px;padding:12px;font:inherit;min-width:0}
 #q{flex:1;min-width:180px}button{cursor:pointer;font:inherit;border-radius:11px;padding:11px 15px;border:1px solid var(--line);background:var(--panel);color:white}
 button:disabled{opacity:.5;cursor:wait}.section-head{display:flex;align-items:end;justify-content:space-between;margin:28px 0 14px;gap:12px}
@@ -212,8 +212,8 @@ h2{font-size:21px;margin:0}.grid{display:grid;grid-template-columns:repeat(auto-
 </nav></header>
 <main>
 <section class="hero"><h1>Find your next favourite.</h1><div class="muted">Discover movies and series, explore details and get recommendations.</div>
-<form class="search" id="search"><select id="type"><option value="movie">Movies</option><option value="tv">TV shows</option></select><input id="q" placeholder="Search movies and TV shows…" required><button class="primary">Search</button></form></section>
-<div class="token"><input id="token" type="password" autocomplete="off" placeholder="MediaPilot access token"><button id="saveToken">Connect</button></div>
+<form class="search" id="search"><input id="q" placeholder="Search movies and TV shows…" required><select id="type"><option value="movie">Movies</option><option value="tv">TV shows</option></select><button class="primary">Search</button></form><label class="filter-row"><input id="nsfw" type="checkbox"> Include adult / NSFW results</label></section>
+<div class="token" id="connectionPanel"><input id="token" type="password" autocomplete="off" placeholder="MediaPilot access token"><button id="saveToken">Connect</button></div>
 <div id="status" role="status">Enter your access token to connect.</div>
 <section id="home"><div class="section-head"><h2>Trending movies</h2></div><div id="trendingMovies" class="grid"></div><div class="section-head"><h2>Trending TV</h2></div><div id="trendingTv" class="grid"></div></section>
 <section id="resultsSection" class="hidden"><div class="section-head"><h2 id="resultsTitle">Search results</h2></div><div id="results" class="grid"></div></section>
@@ -221,14 +221,14 @@ h2{font-size:21px;margin:0}.grid{display:grid;grid-template-columns:repeat(auto-
 </main>
 <script>
 const $=s=>document.querySelector(s),token=$('#token'),status=$('#status');let currentView='discover';
-token.value=localStorage.getItem('mediapilot_token')||'';
-function api(path){return fetch(path,{headers:{'X-MediaPilot-Token':token.value.trim()}}).then(async r=>{if(!r.ok)throw Error(r.status===401?'Invalid access token':await r.text());return r.json()})}
+token.value=localStorage.getItem('mediapilot_token')||'';$('#nsfw').checked=localStorage.getItem('mediapilot_nsfw')==='true';
+function api(path){const sep=path.includes('?')?'&':'?';path+=sep+'include_adult='+($('#nsfw').checked?'true':'false');return fetch(path,{headers:{'X-MediaPilot-Token':token.value.trim()}}).then(async r=>{if(!r.ok)throw Error(r.status===401?'Invalid access token':await r.text());return r.json()})}
 function titleName(x,type){return x.title||x.name||(type==='movie'?'Untitled movie':'Untitled show')}
 function posterCard(x,type){const b=document.createElement('button');b.className='poster';const img=document.createElement('img');img.loading='lazy';img.alt='';img.src=x.poster_path?'https://image.tmdb.org/t/p/w500'+x.poster_path:(x.poster||'');const name=document.createElement('span');name.className='name';name.textContent=titleName(x,type);const meta=document.createElement('span');meta.className='meta';const date=x.release_date||x.first_air_date||x.year||'';meta.textContent=[date.slice(0,4),x.vote_average?'★ '+Number(x.vote_average).toFixed(1):''].filter(Boolean).join(' · ');b.append(img,name,meta);b.addEventListener('click',()=>showDetails(x.id,type));return b}
-function renderGrid(node,items,type){node.replaceChildren();if(!items.length){node.innerHTML='<div class="empty">No titles found.</div>';return}items.forEach(x=>node.append(posterCard(x,type)))}
+function renderGrid(node,items,type){node.replaceChildren();items=items.filter(x=>$('#nsfw').checked||!x.adult);if(!items.length){node.innerHTML='<div class="empty">No titles found.</div>';return}items.forEach(x=>node.append(posterCard(x,type)))}
 async function loadTrending(type,node){try{const data=await api('/api/trending?type='+type);renderGrid(node,data.results||[],type)}catch(e){status.textContent=e.message}}
-async function connect(){localStorage.setItem('mediapilot_token',token.value.trim());try{await api('/api/status');status.textContent='Connected to MediaPilot';await Promise.all([loadTrending('movie',$('#trendingMovies')),loadTrending('tv',$('#trendingTv'))])}catch(e){status.textContent=e.message}}
-$('#saveToken').addEventListener('click',connect);if(token.value)connect();
+async function connect(){localStorage.setItem('mediapilot_token',token.value.trim());try{await api('/api/status');$('#connectionPanel').classList.add('hidden');status.textContent='Connected to MediaPilot';await Promise.all([loadTrending('movie',$('#trendingMovies')),loadTrending('tv',$('#trendingTv'))])}catch(e){$('#connectionPanel').classList.remove('hidden');status.textContent=e.message}}
+$('#saveToken').addEventListener('click',connect);$('#nsfw').addEventListener('change',()=>{localStorage.setItem('mediapilot_nsfw',$('#nsfw').checked?'true':'false');if(currentView==='discover'||currentView==='movies'||currentView==='tv')connect()});if(token.value)connect();
 document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x===b));currentView=b.dataset.view;$('#detailSection').classList.add('hidden');$('#resultsSection').classList.add('hidden');$('#home').classList.toggle('hidden',currentView==='search');if(currentView==='movies')loadTrending('movie',$('#trendingMovies'));if(currentView==='tv')loadTrending('tv',$('#trendingTv'));if(currentView==='search'){$('#home').classList.add('hidden');$('#resultsSection').classList.remove('hidden');$('#resultsTitle').textContent='Search for a title'}}));
 $('#search').addEventListener('submit',async e=>{e.preventDefault();const q=$('#q').value.trim(),type=$('#type').value;if(!q)return;$('#home').classList.add('hidden');$('#detailSection').classList.add('hidden');$('#resultsSection').classList.remove('hidden');$('#resultsTitle').textContent='Results for “'+q+'”';status.textContent='Searching…';try{const data=await api('/api/search?q='+encodeURIComponent(q)+'&type='+type);renderGrid($('#results'),data.results||[],type);status.textContent=(data.results||[]).length+' results'}catch(err){status.textContent=err.message}});
 async function showDetails(id,type){
