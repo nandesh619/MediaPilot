@@ -210,7 +210,7 @@ private fun MediaPilotApp(
         },
         bottomBar = {
             NavigationBar(containerColor = Color(0xFF1D2E4B)) {
-                listOf("Discover", "Downloads", "Logs", "Settings").forEachIndexed { index, label ->
+                listOf("Discover", "Library", "Downloads", "Logs", "Settings").forEachIndexed { index, label ->
                     NavigationBarItem(
                         selected = selectedTab == index,
                         onClick = { selectedTab = index },
@@ -289,12 +289,14 @@ private fun MediaPilotApp(
                 },
                 modifier = Modifier.padding(innerPadding)
             )
-            1 -> torrentEngine?.let { DownloadsScreen(engine = it, modifier = Modifier.padding(innerPadding)) }
+            1 -> torrentEngine?.let { LibraryScreen(engine = it, modifier = Modifier.padding(innerPadding)) }
+                ?: EmptyStateScreen("Library", "Starting media service…", Modifier.padding(innerPadding))
+            2 -> torrentEngine?.let { DownloadsScreen(engine = it, modifier = Modifier.padding(innerPadding)) }
                 ?: Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     CircularProgressIndicator()
                     Text("Starting download service…")
                 }
-            2 -> LogsScreen(
+            3 -> LogsScreen(
                 providerLogs = providerLogs,
                 torrentDiagnostics = torrentDiagnostics,
                 modifier = Modifier.padding(innerPadding)
