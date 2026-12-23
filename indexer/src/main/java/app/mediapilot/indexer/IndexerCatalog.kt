@@ -22,9 +22,10 @@ class IndexerCatalog(
 
     companion object {
         fun builtIn(): IndexerCatalog {
-            val providers = listOf(YtsApiProvider(), KnabenApiProvider(), PirateBayApiProvider()) +
+            val generalProviders = listOf(YtsApiProvider(), KnabenApiProvider(), PirateBayApiProvider()) +
                 PublicHtmlProviders.providers()
-            val descriptors = providers.flatMap { provider ->
+            val adultProviders = listOf(FreeJavTorrentProvider())
+            val generalDescriptors = generalProviders.flatMap { provider ->
                 provider.supportedMedia.map { media ->
                     IndexerDescriptor(
                         id = provider.id,
@@ -33,8 +34,20 @@ class IndexerCatalog(
                         mediaType = media,
                     )
                 }
-            }.distinctBy { "${it.id}:${it.category}" }
-            return IndexerCatalog(descriptors, providers.associateBy { it.id })
+            }
+            val adultDescriptors = adultProviders.map { provider ->
+                IndexerDescriptor(
+                    id = provider.id,
+                    displayName = provider.displayName,
+                    category = IndexerCategory.NSFW,
+                    mediaType = MediaType.MOVIE,
+                )
+            }
+            val allProviders = generalProviders + adultProviders
+            return IndexerCatalog(
+                (generalDescriptors + adultDescriptors).distinctBy { "${it.id}:${it.category}" },
+                allProviders.associateBy { it.id },
+            )
         }
     }
 }
