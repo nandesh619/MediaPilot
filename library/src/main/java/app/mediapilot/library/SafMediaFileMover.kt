@@ -1,6 +1,6 @@
 package app.mediapilot.library
 
-import android.content.ContentResolver
+import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +26,10 @@ data class SafMoveResult(
  * Caller must verify torrent completion and stop/release its handle first.
  * The source is deleted only after destination SHA-256 verification and finalization.
  */
-class SafMediaFileMover(private val resolver: ContentResolver) {
+class SafMediaFileMover(context: Context) {
+    private val appContext = context.applicationContext
+    private val resolver = appContext.contentResolver
+
     suspend fun moveVerified(
         sourceFile: File,
         destinationTreeUri: Uri,
@@ -40,7 +43,7 @@ class SafMediaFileMover(private val resolver: ContentResolver) {
             return@withContext SafMoveResult(SafMoveStatus.SOURCE_MISSING, detail = "Source is missing or unreadable.")
         }
 
-        val root = DocumentFile.fromTreeUri(resolver, destinationTreeUri)
+        val root = DocumentFile.fromTreeUri(appContext, destinationTreeUri)
             ?: return@withContext SafMoveResult(SafMoveStatus.DESTINATION_UNAVAILABLE, detail = "Selected storage folder is unavailable.")
         if (!root.exists() || !root.isDirectory || !root.canWrite()) {
             return@withContext SafMoveResult(SafMoveStatus.DESTINATION_UNAVAILABLE, detail = "Selected storage folder is offline or not writable.")
