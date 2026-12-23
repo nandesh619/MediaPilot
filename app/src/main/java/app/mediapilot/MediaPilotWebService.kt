@@ -95,15 +95,17 @@ class MediaPilotWebService : Service() {
                         val language = call.request.queryParameters["language"].orEmpty()
                         val originalLanguage = call.request.queryParameters["original_language"]
                         val year = call.request.queryParameters["year"]?.toIntOrNull()
-                        if (title.isBlank() || type !in listOf("movie", "tv") ||
+                        val category = IndexerCategory.fromApi(call.request.queryParameters["category"] ?: type)
+                        if (title.isBlank() || type !in listOf("movie", "tv") || category == null ||
                             resolution !in listOf("2160p", "1080p", "720p", "576p", "480p") ||
                             language !in listOf("English", "Hindi")) {
-                            call.respond(HttpStatusCode.BadRequest, "Invalid title, type, resolution or audio preference")
+                            call.respond(HttpStatusCode.BadRequest, "Invalid title, category, resolution or audio preference")
                             return@get
                         }
                         try {
                             val mediaType = if (type == "movie") MediaType.MOVIE else MediaType.TV
-                            val providers = listOf(YtsApiProvider(), KnabenApiProvider(), PirateBayApiProvider()) + PublicHtmlProviders.providers()
+                            val providers = IndexerCatalog.builtIn().providersFor(category)
+                                .filter { mediaType in it.supportedMedia }
                             val coordinator = ProviderSearchCoordinator(providers)
                             val found = mutableListOf<ProviderResult>()
                             val health = JSONArray()
@@ -133,7 +135,7 @@ class MediaPilotWebService : Service() {
                                     .put("leechers", match.result.leechers ?: 0)
                                     .put("size_bytes", match.result.sizeBytes ?: JSONObject.NULL))
                             }
-                            call.respondText(JSONObject().put("results", rows).put("provider_status", health).toString(), ContentType.Application.Json)
+                            call.respondText(JSONObject().put("category", category.name.lowercase()).put("results", rows).put("provider_status", health).toString(), ContentType.Application.Json)
                         } catch (error: Exception) {
                             call.respond(HttpStatusCode.BadGateway, error.message ?: "Release search failed")
                         }
