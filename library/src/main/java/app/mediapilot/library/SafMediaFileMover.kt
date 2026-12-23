@@ -86,6 +86,10 @@ class SafMediaFileMover(private val resolver: ContentResolver) {
                 } ?: throw FileNotFoundException("Cannot open destination for writing.")
             }
             copiedDigest = digestUri(temp.uri)
+            val sourceAfterCopy = digestFile(sourceFile)
+            if (!MessageDigest.isEqual(sourceDigest, sourceAfterCopy)) {
+                throw IllegalStateException("Source changed during copy; source was retained.")
+            }
         } catch (error: Exception) {
             temp.delete()
             return@withContext SafMoveResult(
@@ -111,6 +115,20 @@ class SafMediaFileMover(private val resolver: ContentResolver) {
             return@withContext SafMoveResult(
                 SafMoveStatus.FINALIZE_FAILED, destinationUri = temp.uri,
                 detail = "Final destination could not be confirmed; source was retained."
+            )
+        }
+        val finalDigest = try {
+            digestUri(finalFile.uri)
+        } catch (error: Exception) {
+            return@withContext SafMoveResult(
+                SafMoveStatus.VERIFICATION_FAILED, destinationUri = finalFile.uri,
+                detail = error.message ?: "Final destination could not be re-read; source was retained."
+            )
+        }
+        if (!MessageDigest.isEqual(sourceDigest, finalDigest)) {
+            return@withContext SafMoveResult(
+                SafMoveStatus.VERIFICATION_FAILED, destinationUri = finalFile.uri,
+                detail = "Final destination changed after rename; source was retained."
             )
         }
         if (!sourceFile.delete()) {
