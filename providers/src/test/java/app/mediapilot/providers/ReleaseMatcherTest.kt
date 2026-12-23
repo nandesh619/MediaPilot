@@ -99,6 +99,7 @@ class ReleaseMatcherTest {
         )
         assertEquals(1, ranked.size)
         assertEquals("The English Patient 1996 1080p WEB-DL Hindi", ranked.single().result.releaseTitle)
+        assertEquals(setOf("Hindi"), ranked.single().metadata.audioLanguages)
     }
 
     @Test
