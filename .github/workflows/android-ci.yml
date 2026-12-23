@@ -55,13 +55,11 @@ jobs:
           fi
 
           chmod 600 "$KEYSTORE_PATH"
-          if ! keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null 2>&1; then
-            rm -f "$KEYSTORE_PATH"
-            echo "::warning::The keystore, store password, or alias could not be validated; using the standard Android debug key."
-            echo "mode=debug" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          test -s "$KEYSTORE_PATH"
 
+          # The signing-preflight workflow already validates the store password,
+          # alias, and private-key password. Avoid re-validating with a second
+          # keytool invocation here; use the exact keystore bytes that were decoded.
           echo "MEDIAPILOT_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
           echo "mode=persistent" >> "$GITHUB_OUTPUT"
       - name: Run unit tests
