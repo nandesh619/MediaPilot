@@ -176,5 +176,38 @@ object PublicHtmlProviders {
                 detailsLink = "a.cellMainLink",
             ),
         ),
+
+        // Korean public trackers are part of the ordinary TV search pool.
+        // They are not a separate category and are queried alongside other TV providers.
+        HtmlTorrentProvider(
+            id = "torrentsome",
+            displayName = "Torrentsome",
+            supportedMedia = setOf(MediaType.TV),
+            searchUrl = { query ->
+                "https://torrentsome277.com/search/index?keywords=${HtmlTorrentProvider.encodeQuery(HtmlTorrentProvider.buildQueryText(query))}&search_type=0&order=time"
+            },
+            selectors = HtmlTorrentProvider.Selectors(
+                resultRow = "div.topic-item",
+                title = "a[href^='/v/']",
+                magnetLink = "",
+                detailsLink = "a[href^='/v/']",
+                detailMagnetLink = "a[href^='magnet:?xt=']",
+            ),
+        ),
+        HtmlTorrentProvider(
+            id = "torrenttip",
+            displayName = "Torrenttip",
+            supportedMedia = setOf(MediaType.TV),
+            searchUrl = { query ->
+                "https://torrenttip257.top/search?q=${HtmlTorrentProvider.encodeQuery(HtmlTorrentProvider.buildQueryText(query))}&sort=time"
+            },
+            selectors = HtmlTorrentProvider.Selectors(
+                resultRow = "ul.page-list > li:has(a[href$='.html'][title])",
+                title = "a[href$='.html'][title]",
+                magnetLink = "",
+                detailsLink = "a[href$='.html'][title]",
+                detailMagnetLink = "div.p-2:has(i.fa-magnet) a[href^='magnet:?xt=']",
+            ),
+        ),
     )
 }
