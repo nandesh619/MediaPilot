@@ -81,8 +81,22 @@ object ReleaseParser {
             if (Regex("(?i)(?<![a-z0-9])(?:aac|aac2\\.0)(?![a-z0-9])").containsMatchIn(title)) add("AAC")
             if (Regex("(?i)(?<![a-z0-9])flac(?![a-z0-9])").containsMatchIn(title)) add("FLAC")
         }
+        // Audio-language labels belong to the release metadata tail, not the work's
+        // title. Otherwise a title such as "The English Patient" is misread as English audio.
+        val audioMetadataStart = listOfNotNull(
+            resolutionPatterns.firstOrNull { it.first.containsMatchIn(title) }
+                ?.let { it.first.find(title)?.range?.first },
+            sourcePatterns.firstOrNull { it.second.containsMatchIn(title) }
+                ?.let { it.second.find(title)?.range?.first },
+            Regex("(?i)(?<![a-z0-9])(?:x265|h\\\\.265|hevc|x264|h\\\\.264|avc|av1)(?![a-z0-9])")
+                .find(title)?.range?.first
+        ).minOrNull()
+        val audioMetadata = audioMetadataStart?.let { title.substring(it) }.orEmpty()
         val languages = languageAliases.filterValues { aliases ->
-            aliases.any { alias -> Regex("(?i)(?<![a-z])" + Regex.escape(alias) + "(?![a-z])").containsMatchIn(title) }
+            aliases.any { alias ->
+                Regex("(?i)(?<![a-z])" + Regex.escape(alias) + "(?![a-z])")
+                    .containsMatchIn(audioMetadata)
+            }
         }.keys
         val multiAudio = Regex("(?i)(?<![a-z0-9])(?:multi[ ._-]?audio|dual[ ._-]?audio|multi)(?![a-z0-9])").containsMatchIn(title)
         val flags = flagPatterns.filterValues { it.containsMatchIn(title) }.keys
