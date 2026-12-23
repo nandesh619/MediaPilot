@@ -69,6 +69,7 @@ class RssMonitorWorker(context: Context, params: WorkerParameters) : CoroutineWo
                     var engine = MediaPilotTorrentService.engine
                     repeat(20) { if (engine == null) { delay(500); engine = MediaPilotTorrentService.engine } }
                     val readyEngine = engine ?: error("Torrent engine did not become ready; RSS match will be retried")
+                    if (!MonitorRecordStore.isClaimed(applicationContext, id)) continue
                     readyEngine.addMagnet(best.result.magnetUri!!, File(applicationContext.filesDir, "downloads"))
                     MonitorRecordStore.finishGrab(
                         applicationContext, id, true, "RSS download queued: " + best.result.releaseTitle
