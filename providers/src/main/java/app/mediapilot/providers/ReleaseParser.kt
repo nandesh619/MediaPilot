@@ -88,7 +88,7 @@ object ReleaseParser {
                 ?.let { it.first.find(title)?.range?.first },
             sourcePatterns.firstOrNull { it.second.containsMatchIn(title) }
                 ?.let { it.second.find(title)?.range?.first },
-            Regex("(?i)(?<![a-z0-9])(?:x265|h\\\\.265|hevc|x264|h\\\\.264|avc|av1)(?![a-z0-9])")
+            Regex("(?i)(?<![a-z0-9])(?:x265|h\\.265|hevc|x264|h\\.264|avc|av1)(?![a-z0-9])")
                 .find(title)?.range?.first
         ).minOrNull()
         val audioMetadata = audioMetadataStart?.let { title.substring(it) }.orEmpty()
