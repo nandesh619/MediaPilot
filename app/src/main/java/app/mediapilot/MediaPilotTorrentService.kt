@@ -73,8 +73,12 @@ class MediaPilotTorrentService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onDestroy() {
-        serviceScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
-        if (::importJobStore.isInitialized) importJobStore.close()
+        val scopeJob = serviceScope.coroutineContext[kotlinx.coroutines.Job]
+        if (::importJobStore.isInitialized && scopeJob != null) {
+            // Do not close SQLite while the IO coroutine may still be using it.
+            scopeJob.invokeOnCompletion { importJobStore.close() }
+        }
+        scopeJob?.cancel()
         super.onDestroy()
     }
 
