@@ -258,7 +258,7 @@ private fun MediaPilotApp(
                                     context,
                                     selectedTitle!!.title,
                                     if (selectedTitle!!.mediaType == TmdbMediaType.MOVIE) "movie" else "tv",
-                                    selectedTitle!!.year,
+                                    selectedTitle!!.year?.toIntOrNull(),
                                     release.releaseTitle
                                 )
                                 selectedTab = 1
