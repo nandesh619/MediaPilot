@@ -59,7 +59,7 @@ fun LibraryScreen(engine: MediaPilotTorrentEngine, modifier: Modifier = Modifier
             else -> "Queued"
         }
         LibraryEntry("torrent-" + torrent.id, torrent.name, "Download", state,
-            if (torrent.totalBytes > 0) "${(torrent.progress * 100).toInt()}% · ${formatBytes(torrent.downloadedBytes)} / ${formatBytes(torrent.totalBytes)}" else "Fetching torrent metadata")
+            if (torrent.totalBytes > 0) "${(torrent.progress * 100).toInt()}% · ${libraryFormatBytes(torrent.downloadedBytes)} / ${libraryFormatBytes(torrent.totalBytes)}" else "Fetching torrent metadata")
     }
     val entries = (monitored + downloadEntries).distinctBy { it.id }
     val visible = entries.filter { entry ->
@@ -139,4 +139,11 @@ private fun LibraryCount(label: String, count: Int, modifier: Modifier = Modifie
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+private fun libraryFormatBytes(bytes: Long): String = when {
+    bytes >= 1_000_000_000 -> "%.2f GB".format(bytes / 1_000_000_000.0)
+    bytes >= 1_000_000 -> "%.1f MB".format(bytes / 1_000_000.0)
+    bytes >= 1_000 -> "%.1f kB".format(bytes / 1_000.0)
+    else -> "$bytes B"
 }
