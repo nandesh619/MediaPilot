@@ -54,15 +54,12 @@ fun ProviderSearchScreen(
         )
     }
 
-    Column(modifier.fillMaxSize().padding(20.dp)) {
-        OutlinedButton(onClick = onBack) { Text("Back to results") }
-        Text(title.title, style = MaterialTheme.typography.headlineSmall)
-        Text(
-            "Choose the quality you want. MediaPilot filters and ranks matching releases. Add a magnet result to the built-in downloader.",
-            style = MaterialTheme.typography.bodySmall
-        )
+    LazyColumn(modifier = modifier.fillMaxSize(), contentPadding = PaddingValues(start = 22.dp, top = 18.dp, end = 22.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        item { OutlinedButton(onClick = onBack) { Text("Back to results") } }
+        item { Text(title.title, style = MaterialTheme.typography.headlineMedium) }
+        item { Text("Choose resolution and audio. MediaPilot filters, removes duplicates and ranks matching releases.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        item { Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.weight(1f)) {
                 Text("Resolution", style = MaterialTheme.typography.labelMedium)
                 Box {
@@ -95,16 +92,16 @@ fun ProviderSearchScreen(
                     }
                 }
             }
-        }
+        } }
 
         if (mediaType == ProviderMediaType.TV) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            item { Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedTextField(value = seasonText, onValueChange = { seasonText = it.filter(Char::isDigit).take(2) }, label = { Text("Season (optional)") }, modifier = Modifier.weight(1f), singleLine = true)
                 OutlinedTextField(value = episodeText, onValueChange = { episodeText = it.filter(Char::isDigit).take(3) }, label = { Text("Episode (optional)") }, modifier = Modifier.weight(1f), singleLine = true)
-            }
+            } }
         }
 
-        Button(onClick = {
+        item { Button(onClick = {
             results.clear(); statuses.clear(); onProviderStatusesChange(emptyList()); error = null; searching = true; finished = false
             scope.launch {
                 try {
@@ -133,21 +130,15 @@ fun ProviderSearchScreen(
             } else Text(if (finished) "Search again" else "Search releases")
         }
 
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
 
         if (finished) {
-            Text(
-                "${ranked.size} matching release(s) from ${results.size} result(s)",
-                style = MaterialTheme.typography.titleSmall
-            )
+            item { Text("${ranked.size} unique matching release(s) from ${results.size} provider results", style = MaterialTheme.typography.titleMedium) }
             if (ranked.isEmpty()) {
-                Text(
-                    "No reliable release matched both ${selectedResolution} and ${selectedLanguage}. Try another resolution or audio language.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                item { Text("No reliable release matched both ${selectedResolution} and ${selectedLanguage}. Try another resolution or audio language.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             } else {
                 val best = ranked.first()
-                Card(
+                item { Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
                 ) {
@@ -166,16 +157,15 @@ fun ProviderSearchScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) { Text(if (best.result.magnetUri != null) "Download this release" else "Torrent-file import not available yet") }
                     }
-                }
+                } }
             }
         }
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            itemsIndexed(ranked, key = { index, item ->
+        itemsIndexed(ranked, key = { index, item ->
                 "${item.result.providerId}:" + (item.result.infoHash ?: item.result.magnetUri ?: item.result.torrentUrl ?: "${item.result.releaseTitle}-$index")
             }) { index, item ->
                 Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
                             if (index == 0) "1 · Best match" else "${index + 1} · Ranked match",
                             style = MaterialTheme.typography.labelMedium,
@@ -206,6 +196,5 @@ fun ProviderSearchScreen(
                     }
                 }
             }
-        }
     }
 }
