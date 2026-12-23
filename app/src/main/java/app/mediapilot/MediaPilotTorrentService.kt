@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import app.mediapilot.library.ImportJobStore
 import app.mediapilot.torrent.MediaPilotTorrentEngine
 import app.mediapilot.torrent.TorrentQueueStore
 import kotlinx.coroutines.CoroutineScope
@@ -23,17 +24,26 @@ import kotlinx.coroutines.launch
 class MediaPilotTorrentService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var foregroundActive = false
+    private lateinit var importJobStore: ImportJobStore
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
         foregroundActive = true
+        importJobStore = ImportJobStore(this)
         engine = MediaPilotTorrentEngine(
             queueStore = TorrentQueueStore(java.io.File(filesDir, "torrent-queue.properties")),
             resumeStore = app.mediapilot.torrent.TorrentResumeStore(java.io.File(filesDir, "torrent-resume"))
         )
         serviceScope.launch {
+            try {
+                val recovered = importJobStore.recoverInterruptedJobs()
+                if (recovered > 0) updateNotificationText("$recovered interrupted import(s) need review")
+            } catch (failure: Exception) {
+                updateNotificationText("Import recovery needs attention: " +
+                    (failure.message ?: failure.javaClass.simpleName))
+            }
             try {
                 engine?.start()
                 var lastResumeSaveAt = 0L
@@ -66,6 +76,16 @@ class MediaPilotTorrentService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+
+    override fun onDestroy() {
+        val scopeJob = serviceScope.coroutineContext[kotlinx.coroutines.Job]
+        scopeJob?.cancel()
+        if (::importJobStore.isInitialized) {
+            if (scopeJob != null) scopeJob.invokeOnCompletion { importJobStore.close() }
+            else importJobStore.close()
+        }
+        super.onDestroy()
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
