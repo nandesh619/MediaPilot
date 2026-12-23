@@ -33,7 +33,7 @@ class MonitoringWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val item = (0 until records.length()).map { records.optJSONObject(it) }
             .firstOrNull { it?.optString("id") == id } ?: return Result.success()
         if (!item.optBoolean("monitored", true) ||
-            item.optString("state") in setOf("download_queued", "download_started", "download_queued")
+            item.optString("state") in setOf("download_queued", "download_started")
         ) return Result.success()
 
         val title = item.optString("title")
