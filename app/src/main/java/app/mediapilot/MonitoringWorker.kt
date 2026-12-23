@@ -127,6 +127,7 @@ class MonitoringWorker(context: Context, params: WorkerParameters) : CoroutineWo
             if (!replaced) records.put(item)
             prefs.edit().putString(KEY_RECORDS, records.toString()).apply()
             schedule(context, id, 6)
+            RssMonitorWorker.ensureScheduled(context)
         }
     }
 }
