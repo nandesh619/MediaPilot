@@ -58,8 +58,9 @@ object ImportJobStateMachine {
         ImportJobState.NEEDS_STORAGE to setOf(
             ImportJobState.RETRY_PENDING, ImportJobState.NEEDS_REVIEW, ImportJobState.FAILED
         ),
+        // A recovery verifier may confirm that finalization completed before the crash.
         ImportJobState.NEEDS_REVIEW to setOf(
-            ImportJobState.RETRY_PENDING, ImportJobState.FAILED
+            ImportJobState.RETRY_PENDING, ImportJobState.COMPLETED, ImportJobState.FAILED
         ),
         ImportJobState.COMPLETED to emptySet(),
         ImportJobState.FAILED to emptySet()
