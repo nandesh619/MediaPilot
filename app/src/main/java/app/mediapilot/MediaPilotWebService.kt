@@ -63,7 +63,7 @@ class MediaPilotWebService : Service() {
                             call.respond(HttpStatusCode.BadRequest, "Provide q and type=movie or tv")
                             return@get
                         }
-                        proxyTmdb(call, "/search/$type", mapOf("query" to query, "include_adult" to "false"))
+                        proxyTmdb(call, "/search/$type", mapOf("query" to query, "include_adult" to (call.request.queryParameters["include_adult"] == "true").toString()))
                     }
                     get("/api/trending") {
                         if (!requireAuthorization(call)) return@get
