@@ -145,7 +145,7 @@ fun ProviderSearchScreen(
                 }
                 Switch(checked = autoGrabBest, onCheckedChange = { autoGrabBest = it })
             }
-        } }
+        }
 
         error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
 
