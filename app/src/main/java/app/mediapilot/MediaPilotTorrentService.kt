@@ -32,15 +32,14 @@ class MediaPilotTorrentService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification())
         foregroundActive = true
         importJobStore = ImportJobStore(this)
-        // Convert any import interrupted mid-copy/verification/finalization into
-        // a durable review item before the torrent engine starts.
-        importJobStore.recoverInterruptedJobs()
         engine = MediaPilotTorrentEngine(
             queueStore = TorrentQueueStore(java.io.File(filesDir, "torrent-queue.properties")),
             resumeStore = app.mediapilot.torrent.TorrentResumeStore(java.io.File(filesDir, "torrent-resume"))
         )
         serviceScope.launch {
             try {
+                // Convert interrupted imports to durable review items off the main thread.
+                importJobStore.recoverInterruptedJobs()
                 engine?.start()
                 var lastResumeSaveAt = 0L
                 while (true) {
@@ -74,8 +73,8 @@ class MediaPilotTorrentService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onDestroy() {
-        if (::importJobStore.isInitialized) importJobStore.close()
         serviceScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        if (::importJobStore.isInitialized) importJobStore.close()
         super.onDestroy()
     }
 
