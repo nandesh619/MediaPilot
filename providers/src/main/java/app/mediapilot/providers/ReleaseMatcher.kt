@@ -1,16 +1,20 @@
 package app.mediapilot.providers
 
 /**
- * The only user-selected matching preferences in V1 are resolution and audio language.
- * Seeder health and source quality are evaluated automatically.
+ * User-selected constraints stay deliberately small: resolution and audio language.
+ * TV season/episode are supplied by the title screen when the user selects an episode.
  */
 data class ReleaseMatchPreferences(
     val resolution: String,
     val audioLanguage: String,
+    val season: Int? = null,
+    val episode: Int? = null,
 ) {
     init {
         require(resolution.isNotBlank())
         require(audioLanguage.isNotBlank())
+        require(season == null || season > 0)
+        require(episode == null || episode > 0)
     }
 }
 
@@ -30,11 +34,9 @@ object ReleaseMatcher {
     )
 
     /**
-     * Hard filters first: exact requested resolution/language, no known poor-source flags,
-     * and at least one reported seeder. Unknown health is not treated as reliable.
-     *
-     * Eligible releases are ordered by swarm health, then source quality, then file size.
-     * File size is deliberately the final tie-breaker.
+     * Unknown resolution/language/episode metadata is not guessed. Releases must meet
+     * the selected constraints, have a known non-zero swarm, and avoid poor-source flags.
+     * Ranking favours healthy swarms, then source quality, then the smallest known file.
      */
     fun rank(
         results: List<ProviderResult>,
@@ -45,6 +47,8 @@ object ReleaseMatcher {
             val metadata = ReleaseParser.parse(result.releaseTitle)
             if (!metadata.resolution.equals(preferences.resolution.trim(), ignoreCase = true)) return@mapNotNull null
             if (metadata.audioLanguages.none { it.equals(language, ignoreCase = true) }) return@mapNotNull null
+            if (preferences.season != null && metadata.season != preferences.season) return@mapNotNull null
+            if (preferences.episode != null && metadata.episode != preferences.episode) return@mapNotNull null
             if (ReleaseParser.isDisallowedQuality(metadata)) return@mapNotNull null
 
             val seeders = result.seeders ?: return@mapNotNull null
@@ -57,10 +61,17 @@ object ReleaseMatcher {
             )
         }.sortedWith(
             compareByDescending<RankedRelease> { it.result.seeders ?: 0 }
+                .thenByDescending { swarmRatio(it.result.seeders, it.result.leechers) }
                 .thenByDescending { it.qualityTier }
                 .thenBy { it.result.sizeBytes ?: Long.MAX_VALUE }
                 .thenBy { it.result.releaseTitle.lowercase() }
         )
+    }
+
+    private fun swarmRatio(seeders: Int?, leechers: Int?): Double {
+        val seed = (seeders ?: 0).coerceAtLeast(0).toDouble()
+        val leech = (leechers ?: 0).coerceAtLeast(0).toDouble()
+        return seed / (leech + 1.0)
     }
 
     fun bestOrNull(
