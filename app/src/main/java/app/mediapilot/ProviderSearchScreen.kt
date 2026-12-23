@@ -42,7 +42,7 @@ fun ProviderSearchScreen(
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val mediaType = if (title.mediaType == TmdbMediaType.MOVIE) ProviderMediaType.MOVIE else ProviderMediaType.TV
-    val ranked = remember(results.toList(), selectedResolution, selectedLanguage) {
+    val ranked = remember(results.toList(), selectedResolution, selectedLanguage, seasonText, episodeText) {
         ReleaseMatcher.rank(
             results.toList(),
             ReleaseMatchPreferences(\n                selectedResolution,\n                selectedLanguage,\n                season = seasonText.toIntOrNull(),\n                episode = episodeText.toIntOrNull()\n            )
