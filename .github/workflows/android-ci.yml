@@ -28,46 +28,85 @@ jobs:
           packages: platform-tools
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - name: Prepare persistent signing key (optional)
+      - name: Prepare and validate persistent signing key (optional)
         id: signing
         shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.MEDIAPILOT_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.MEDIAPILOT_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.MEDIAPILOT_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.MEDIAPILOT_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          set +x
           SIGNING_DIR="$RUNNER_TEMP/mediapilot-signing"
           KEYSTORE_PATH="$SIGNING_DIR/mediapilot-upload.jks"
+          DETAILS="$SIGNING_DIR/keystore-details.txt"
+          MATCH_DETAILS="$SIGNING_DIR/private-key-details.txt"
+          CSR="$SIGNING_DIR/key-check.csr"
           mkdir -p "$SIGNING_DIR"
 
-          if [[ -z "$KEYSTORE_BASE64" || -z "$STORE_PASSWORD" || -z "$KEY_ALIAS" ]]; then
-            echo "::warning::Persistent signing secrets are incomplete; using the standard Android debug key for this CI build."
+          if [[ -z "$KEYSTORE_BASE64" && -z "$STORE_PASSWORD" && -z "$KEY_PASSWORD" ]]; then
+            echo "::warning::Persistent signing secrets are not configured; using the standard Android debug key."
             echo "mode=debug" >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+
+          if [[ -z "$KEYSTORE_BASE64" || -z "$STORE_PASSWORD" || -z "$KEY_PASSWORD" ]]; then
+            echo "::error::Persistent signing secrets are incomplete. Configure the keystore, store password, and key password."
+            exit 1
           fi
 
           if ! printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH" 2>/dev/null; then
-            rm -f "$KEYSTORE_PATH"
-            echo "::warning::MEDIAPILOT_KEYSTORE_BASE64 is not valid Base64; using the standard Android debug key."
-            echo "mode=debug" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "::error::MEDIAPILOT_KEYSTORE_BASE64 is not valid Base64."
+            exit 1
+          fi
+          chmod 600 "$KEYSTORE_PATH"
+          if [[ ! -s "$KEYSTORE_PATH" ]]; then
+            echo "::error::Decoded keystore is empty."
+            exit 1
           fi
 
-          chmod 600 "$KEYSTORE_PATH"
-          test -s "$KEYSTORE_PATH"
+          if ! keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" > "$DETAILS" 2>/dev/null; then
+            echo "::error::Could not open the keystore with MEDIAPILOT_KEYSTORE_PASSWORD."
+            exit 1
+          fi
 
-          # The signing-preflight workflow already validates the store password,
-          # alias, and private-key password. Avoid re-validating with a second
-          # keytool invocation here; use the exact keystore bytes that were decoded.
+          # Discover the private-key alias from the keystore itself. The
+          # repository alias secret is intentionally not used because it may
+          # be stale or mistyped. Require exactly one PrivateKeyEntry.
+          mapfile -t PRIVATE_ALIASES < <(awk -F': ' '
+            /Alias name:/ { alias=$2; sub(/\r$/, "", alias) }
+            /Entry type: PrivateKeyEntry/ { if (alias != "") print alias }
+          ' "$DETAILS")
+
+          if [[ "${#PRIVATE_ALIASES[@]}" -ne 1 ]]; then
+            echo "::error::Expected exactly one PrivateKeyEntry in the keystore; found ${#PRIVATE_ALIASES[@]}. Refusing to guess which signing key to use."
+            exit 1
+          fi
+
+          KEY_ALIAS="${PRIVATE_ALIASES[0]}"
+          if ! keytool -list -v -alias "$KEY_ALIAS" -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" > "$MATCH_DETAILS" 2>/dev/null; then
+            echo "::error::Could not reopen the discovered private-key alias."
+            exit 1
+          fi
+          if ! grep -q 'Entry type: PrivateKeyEntry' "$MATCH_DETAILS"; then
+            echo "::error::The discovered alias is not a PrivateKeyEntry."
+            exit 1
+          fi
+          if ! keytool -certreq -alias "$KEY_ALIAS" -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" -file "$CSR" >/dev/null 2>&1; then
+            echo "::error::The keystore alias was found, but MEDIAPILOT_KEY_PASSWORD could not unlock the private key."
+            exit 1
+          fi
+
           echo "MEDIAPILOT_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo "MEDIAPILOT_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
           echo "mode=persistent" >> "$GITHUB_OUTPUT"
+          echo "Persistent signing key validated. Alias was detected from the keystore; the saved alias secret is not needed."
       - name: Run unit tests
         run: gradle testDebugUnitTest
       - name: Build debug APK
         env:
           MEDIAPILOT_KEYSTORE_PASSWORD: ${{ secrets.MEDIAPILOT_KEYSTORE_PASSWORD }}
-          MEDIAPILOT_KEY_ALIAS: ${{ secrets.MEDIAPILOT_KEY_ALIAS }}
           MEDIAPILOT_KEY_PASSWORD: ${{ secrets.MEDIAPILOT_KEY_PASSWORD }}
         run: gradle assembleDebug -PbuildNumber=${{ github.run_number }} -PgitSha=${{ github.sha }}
       - name: Name APK with traceable build identity
