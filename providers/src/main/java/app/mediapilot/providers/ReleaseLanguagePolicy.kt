@@ -60,6 +60,11 @@ object ReleaseLanguagePolicy {
                 hindi -> Score(2, true, "Hindi fallback")
                 else -> Score(-1, true, "Missing original/Hindi audio")
             }
+            original == null -> if (companionPresent) {
+                Score(4, true, preferredCompanion)
+            } else {
+                Score(-1, true, "Does not include selected audio language")
+            }
             originalPresent && companionPresent -> Score(5, true, "Original + $preferredCompanion")
             originalPresent -> Score(4, true, "Original language")
             english || hindi -> Score(3, true, "English/Hindi")
