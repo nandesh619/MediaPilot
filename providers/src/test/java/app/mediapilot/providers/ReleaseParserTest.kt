@@ -55,4 +55,10 @@ class ReleaseParserTest {
         assertEquals("AV1", parsed.videoCodec)
         assertTrue(parsed.audioCodecs.contains("AAC"))
     }
+    @Test
+    fun doesNotTreatLanguageWordsInMovieTitleAsAudioTags() {
+        val parsed = ReleaseParser.parse("The English Patient 1996 1080p WEB-DL Hindi")
+        assertEquals(setOf("Hindi"), parsed.audioLanguages)
+    }
+
 }

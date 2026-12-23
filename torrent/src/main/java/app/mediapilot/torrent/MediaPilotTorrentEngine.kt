@@ -9,6 +9,7 @@ import com.frostwire.jlibtorrent.AlertListener
 import com.frostwire.jlibtorrent.alerts.Alert
 import com.frostwire.jlibtorrent.alerts.AlertType
 import com.frostwire.jlibtorrent.alerts.SaveResumeDataAlert
+import com.frostwire.jlibtorrent.alerts.SaveResumeDataFailedAlert
 import com.frostwire.jlibtorrent.alerts.TrackerErrorAlert
 import com.frostwire.jlibtorrent.alerts.TrackerWarningAlert
 import com.frostwire.jlibtorrent.alerts.TorrentErrorAlert
@@ -93,6 +94,12 @@ class MediaPilotTorrentEngine(
                 } finally {
                     runCatching { finishShutdownResume(alert.handle().infoHash().toHex()) }
                 }
+            } else if (alert is SaveResumeDataFailedAlert) {
+                val id = runCatching { alert.handle().infoHash().toHex() }.getOrNull()
+                val detail = alert.error().message()
+                recordDiagnostic("Resume data failed · " + alert.torrentName() + " · " + detail)
+                if (id != null) finishShutdownResume(id)
+                if (id != null) restoreFailures[id] = detail
             } else if (alert is TrackerErrorAlert) {
                 recordDiagnostic("Tracker error · " + alert.torrentName() + " · " + alert.trackerUrl() + " · " + alert.errorMessage())
             } else if (alert is TrackerWarningAlert) {
@@ -212,7 +219,7 @@ class MediaPilotTorrentEngine(
                 if (handle.isValid) {
                     val status = handle.status(TorrentHandle.QUERY_NAME)
                     if (status.hasMetadata() && handle.needSaveResumeData()) {
-                        handle.saveResumeData()
+                        handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
                     }
                 }
             }
@@ -355,7 +362,7 @@ class MediaPilotTorrentEngine(
                     } else {
                         shutdownResumePending.add(id)
                         try {
-                            handle.saveResumeData()
+                            handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
                         } catch (failure: Exception) {
                             finishShutdownResume(id)
                             recordDiagnostic("Resume request failed · $id · " +

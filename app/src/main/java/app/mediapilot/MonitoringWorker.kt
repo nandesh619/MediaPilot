@@ -32,7 +32,9 @@ class MonitoringWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val records = JSONArray(prefs.getString(KEY_RECORDS, "[]"))
         val item = (0 until records.length()).map { records.optJSONObject(it) }
             .firstOrNull { it?.optString("id") == id } ?: return Result.success()
-        if (!item.optBoolean("monitored", true)) return Result.success()
+        if (!item.optBoolean("monitored", true) ||
+            item.optString("state") in setOf("download_queued", "download_started")
+        ) return Result.success()
 
         val title = item.optString("title")
         val type = item.optString("type")
@@ -50,23 +52,38 @@ class MonitoringWorker(context: Context, params: WorkerParameters) : CoroutineWo
             }
             val ranked = ReleaseMatcher.rank(found, ReleaseMatchPreferences(
                 item.optString("resolution"), item.optString("language"),
-                originalLanguage = item.optString("original_language").takeIf { it.isNotBlank() }
+                originalLanguage = item.optString("original_language").takeIf { it.isNotBlank() },
+                expectedTitle = title,
+                year = item.optInt("year").takeIf { it > 0 },
+                mediaType = mediaType
             ))
             val best = ranked.firstOrNull { it.languageVerified && !it.result.magnetUri.isNullOrBlank() }
             if (best != null) {
-                ContextCompat.startForegroundService(
-                    applicationContext,
-                    Intent(applicationContext, MediaPilotTorrentService::class.java)
-                )
-                var engine = MediaPilotTorrentService.engine
-                repeat(20) {
-                    if (engine == null) { delay(500); engine = MediaPilotTorrentService.engine }
+                if (!MonitorRecordStore.claimForGrab(applicationContext, id, best.result.releaseTitle)) {
+                    return Result.success()
                 }
-                val readyEngine = engine ?: error("Torrent engine did not become ready; monitoring search will be retried")
-                readyEngine.addMagnet(best.result.magnetUri!!, File(applicationContext.filesDir, "downloads"))
-                // Only mark the title as grabbed after addMagnet succeeds.
-                updateRecord(prefs, records, id, "download_started", best.result.releaseTitle)
-                return Result.success()
+                try {
+                    ContextCompat.startForegroundService(
+                        applicationContext,
+                        Intent(applicationContext, MediaPilotTorrentService::class.java)
+                    )
+                    var engine = MediaPilotTorrentService.engine
+                    repeat(20) {
+                        if (engine == null) { delay(500); engine = MediaPilotTorrentService.engine }
+                    }
+                    val readyEngine = engine ?: error("Torrent engine did not become ready; monitoring search will be retried")
+                    if (!MonitorRecordStore.isClaimed(applicationContext, id)) return Result.success()
+                    readyEngine.addMagnet(best.result.magnetUri!!, File(applicationContext.filesDir, "downloads"))
+                    MonitorRecordStore.finishGrab(
+                        applicationContext, id, true, "Download queued: " + best.result.releaseTitle
+                    )
+                    return Result.success()
+                } catch (failure: Exception) {
+                    MonitorRecordStore.finishGrab(
+                        applicationContext, id, false, "Download could not be queued; will retry"
+                    )
+                    throw failure
+                }
             }
             val attempts = item.optInt("attempts", 0) + 1
             updateRecord(prefs, records, id, "waiting", "No suitable release found", attempts)
@@ -82,16 +99,7 @@ class MonitoringWorker(context: Context, params: WorkerParameters) : CoroutineWo
 
     private fun updateRecord(prefs: android.content.SharedPreferences, records: JSONArray, id: String,
                              state: String, message: String, attempts: Int? = null) {
-        for (i in 0 until records.length()) {
-            val row = records.optJSONObject(i) ?: continue
-            if (row.optString("id") == id) {
-                row.put("state", state).put("last_message", message)
-                    .put("last_checked_at", System.currentTimeMillis())
-                if (attempts != null) row.put("attempts", attempts)
-                break
-            }
-        }
-        prefs.edit().putString(KEY_RECORDS, records.toString()).apply()
+        MonitorRecordStore.update(applicationContext, id, state, message, attempts)
     }
 
     companion object {
@@ -117,19 +125,7 @@ class MonitoringWorker(context: Context, params: WorkerParameters) : CoroutineWo
         }
 
         fun saveAndSchedule(context: Context, item: JSONObject) {
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val records = JSONArray(prefs.getString(KEY_RECORDS, "[]"))
-            val id = item.getString("id")
-            var replaced = false
-            for (i in 0 until records.length()) {
-                if (records.optJSONObject(i)?.optString("id") == id) {
-                    records.put(i, item); replaced = true; break
-                }
-            }
-            if (!replaced) records.put(item)
-            prefs.edit().putString(KEY_RECORDS, records.toString()).apply()
-            schedule(context, id, 6)
-            RssMonitorWorker.ensureScheduled(context)
+            MonitorRecordStore.saveAndSchedule(context, item)
         }
     }
 }

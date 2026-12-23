@@ -54,25 +54,34 @@ class RssMonitorWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 ).collect { event -> if (event is ProviderSearchEvent.Results) found.addAll(event.results) }
                 val ranked = ReleaseMatcher.rank(found, ReleaseMatchPreferences(
                     record.optString("resolution"), record.optString("language"),
-                    originalLanguage = record.optString("original_language").takeIf { it.isNotBlank() }
+                    originalLanguage = record.optString("original_language").takeIf { it.isNotBlank() },
+                    expectedTitle = record.optString("title"),
+                    year = record.optInt("year").takeIf { it > 0 },
+                    mediaType = MediaType.TV
                 ))
                 val best = ranked.firstOrNull { it.languageVerified && !it.result.magnetUri.isNullOrBlank() } ?: continue
-                ContextCompat.startForegroundService(
-                    applicationContext, Intent(applicationContext, MediaPilotTorrentService::class.java)
-                )
-                var engine = MediaPilotTorrentService.engine
-                repeat(20) { if (engine == null) { delay(500); engine = MediaPilotTorrentService.engine } }
-                val readyEngine = engine ?: error("Torrent engine did not become ready; RSS match will be retried")
-                readyEngine.addMagnet(best.result.magnetUri!!, File(applicationContext.filesDir, "downloads"))
-                // Persist immediately after the queue accepts the magnet. This prevents
-                // a later candidate failure from causing this successful add to repeat.
-                record.put("state", "download_started")
-                    .put("last_message", "RSS match queued: " + best.result.releaseTitle)
-                    .put("last_checked_at", System.currentTimeMillis())
-                prefs.edit().putString(MonitoringWorker.KEY_RECORDS, records.toString()).apply()
+                val id = record.optString("id")
+                if (!MonitorRecordStore.claimForGrab(applicationContext, id, best.result.releaseTitle)) continue
+                try {
+                    ContextCompat.startForegroundService(
+                        applicationContext, Intent(applicationContext, MediaPilotTorrentService::class.java)
+                    )
+                    var engine = MediaPilotTorrentService.engine
+                    repeat(20) { if (engine == null) { delay(500); engine = MediaPilotTorrentService.engine } }
+                    val readyEngine = engine ?: error("Torrent engine did not become ready; RSS match will be retried")
+                    if (!MonitorRecordStore.isClaimed(applicationContext, id)) continue
+                    readyEngine.addMagnet(best.result.magnetUri!!, File(applicationContext.filesDir, "downloads"))
+                    MonitorRecordStore.finishGrab(
+                        applicationContext, id, true, "RSS download queued: " + best.result.releaseTitle
+                    )
+                } catch (failure: Exception) {
+                    MonitorRecordStore.finishGrab(
+                        applicationContext, id, false, "RSS download could not be queued; will retry"
+                    )
+                    throw failure
+                }
             }
-            prefs.edit().putString(MonitoringWorker.KEY_RECORDS, records.toString())
-                .putLong(PREF_LAST_SUCCESS, System.currentTimeMillis()).apply()
+            prefs.edit().putLong(PREF_LAST_SUCCESS, System.currentTimeMillis()).apply()
             Result.success()
         } catch (_: Exception) {
             prefs.edit().putLong(PREF_LAST_ERROR, System.currentTimeMillis()).apply()
@@ -117,13 +126,14 @@ class RssMonitorWorker(context: Context, params: WorkerParameters) : CoroutineWo
     }
 
     private fun titleMatches(title: String, release: String): Boolean {
-        val normalized = normalize(title)
-        val candidate = normalize(release)
-        return normalized.isNotBlank() && candidate.contains(normalized)
+        val wanted = tokens(title)
+        val candidate = tokens(release)
+        if (wanted.isEmpty() || candidate.size < wanted.size) return false
+        return candidate.windowed(wanted.size).any { it == wanted }
     }
 
-    private fun normalize(value: String): String =
-        value.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), " ").trim()
+    private fun tokens(value: String): List<String> =
+        value.lowercase(Locale.ROOT).split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }
 
     companion object {
         private const val WORK_NAME = "mediapilot-rss-monitor"
