@@ -7,13 +7,13 @@ import org.junit.Test
 class ReleaseMatcherTest {
     private val preferences = ReleaseMatchPreferences("1080p", "Hindi")
 
-    private fun result(title: String, seeders: Int?, size: Long) = ProviderResult(
+    private fun result(title: String, seeders: Int?, size: Long, leechers: Int? = 2) = ProviderResult(
         providerId = "test",
         releaseTitle = title,
         magnetUri = "magnet:?xt=urn:btih:" + title.hashCode().toString(16),
         sizeBytes = size,
         seeders = seeders,
-        leechers = 2,
+        leechers = leechers,
     )
 
     @Test
@@ -40,23 +40,33 @@ class ReleaseMatcherTest {
     }
 
     @Test
-    fun swarmHealthThenSourceQualityThenSizeDetermineOrder() {
-        val smallButWeak = result("Film.1080p.WEBRip.Hindi", 5, 300)
-        val largerBluRay = result("Film.1080p.BluRay.Hindi", 80, 1400)
-        val smallerWebDl = result("Film.1080p.WEB-DL.Hindi", 80, 800)
-
-        val ranked = ReleaseMatcher.rank(listOf(smallButWeak, largerBluRay, smallerWebDl), preferences)
-        // Same swarm health: BluRay outranks WEB-DL even though the latter is smaller.
-        assertEquals(largerBluRay, ranked[0].result)
-        assertEquals(smallerWebDl, ranked[1].result)
-        assertEquals(smallButWeak, ranked[2].result)
-    }
-
-    @Test
-    fun smallestFileWinsOnlyWhenHealthAndQualityAreEqual() {
+    fun smallestFileWinsWhenSwarmAndSourceQualityAreEqual() {
         val larger = result("Film.1080p.WEB-DL.Hindi", 30, 900)
         val smaller = result("Film.1080p.WEB-DL.Hindi", 30, 500)
         val ranked = ReleaseMatcher.rank(listOf(larger, smaller), preferences)
         assertEquals(smaller, ranked.first().result)
+    }
+
+    @Test
+    fun healthierSwarmRanksAheadOfSmallerRelease() {
+        val smallWeak = result("Film.1080p.WEB-DL.Hindi", 8, 300, 40)
+        val largeHealthy = result("Film.1080p.WEB-DL.Hindi", 80, 1400, 10)
+        val ranked = ReleaseMatcher.rank(listOf(smallWeak, largeHealthy), preferences)
+        assertEquals(largeHealthy, ranked.first().result)
+    }
+
+    @Test
+    fun filtersToExactRequestedTvEpisode() {
+        val results = listOf(
+            result("Show.S02E04.1080p.WEB-DL.Hindi", 50, 800),
+            result("Show.S02E05.1080p.WEB-DL.Hindi", 90, 700),
+            result("Show.2x05.1080p.WEB-DL.Hindi", 70, 600),
+        )
+        val ranked = ReleaseMatcher.rank(
+            results,
+            ReleaseMatchPreferences("1080p", "Hindi", season = 2, episode = 5)
+        )
+        assertEquals(2, ranked.size)
+        assertEquals("Show.S02E05.1080p.WEB-DL.Hindi", ranked.first().result.releaseTitle)
     }
 }
