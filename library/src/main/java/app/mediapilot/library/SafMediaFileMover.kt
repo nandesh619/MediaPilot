@@ -232,13 +232,13 @@ class SafMediaFileMover(private val resolver: ContentResolver) {
 
     companion object {
         internal fun validateRelativePath(relativePath: String): List<String>? {
-        if (relativePath.isBlank() || relativePath.startsWith('/') || relativePath.endsWith('/')) return null
-        val segments = relativePath.split('/')
-        if (segments.any { segment ->
-                segment.isBlank() || segment == "." || segment == ".." ||
-                    segment.contains('\\\\') || segment.contains('\u0000')
-            }
-        ) return null
+            if (relativePath.isBlank() || relativePath.startsWith('/') || relativePath.endsWith('/')) return null
+            val segments = relativePath.split('/')
+            if (segments.any { segment ->
+                    segment.isBlank() || segment == "." || segment == ".." ||
+                        segment.contains('\\') || segment.contains('\u0000')
+                }
+            ) return null
             return segments
         }
     }
