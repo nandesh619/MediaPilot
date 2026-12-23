@@ -15,5 +15,6 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(project(":tmdb"))
+    implementation("androidx.documentfile:documentfile:1.0.1")
     testImplementation("junit:junit:4.13.2")
 }
