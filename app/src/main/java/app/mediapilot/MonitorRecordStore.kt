@@ -60,6 +60,31 @@ internal object MonitorRecordStore {
         }
     }
 
+    fun markManualGrab(context: Context, title: String, type: String, year: Int?, releaseTitle: String) {
+        val cancelledIds = mutableListOf<String>()
+        synchronized(lock) {
+            val (prefs, rows) = records(context)
+            val normalizedTitle = title.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val rowTitle = row.optString("title").lowercase()
+                    .replace(Regex("[^a-z0-9]+"), " ").trim()
+                val sameYear = year == null || row.optInt("year") == year
+                if (rowTitle == normalizedTitle && row.optString("type") == type && sameYear &&
+                    row.optString("state") !in setOf("download_started", "download_queued")
+                ) {
+                    row.put("state", "download_started")
+                        .put("monitored", false)
+                        .put("last_message", "Manually downloaded: $releaseTitle")
+                        .put("last_checked_at", System.currentTimeMillis())
+                    cancelledIds += row.optString("id")
+                }
+            }
+            prefs.edit().putString(MonitoringWorker.KEY_RECORDS, rows.toString()).commit()
+        }
+        cancelledIds.forEach { WorkManager.getInstance(context).cancelUniqueWork("mediapilot-monitor-$it") }
+    }
+
     fun saveAndSchedule(context: Context, item: JSONObject) {
         val id = item.getString("id")
         synchronized(lock) {
