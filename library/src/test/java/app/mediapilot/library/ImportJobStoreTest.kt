@@ -10,16 +10,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ImportJobStoreTest {
-    private fun newStore(name: String): ImportJobStore {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        context.deleteDatabase(name)
-        return ImportJobStore(context)
-    }
 
     private fun sampleJob(id: String = "import-test-1") = ImportJob(
         id = id,
