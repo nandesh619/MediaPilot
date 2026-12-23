@@ -1,6 +1,6 @@
 package app.mediapilot.library
 
-import android.content.ContentResolver
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
@@ -11,10 +11,11 @@ import androidx.documentfile.provider.DocumentFile
  */
 object SafStorageAccess {
     fun persistTreePermission(
-        resolver: ContentResolver,
+        context: Context,
         treeUri: Uri,
         grantedFlags: Int
     ): Boolean {
+        val resolver = context.contentResolver
         val readWrite = grantedFlags and
             (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         if (readWrite and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0 ||
@@ -26,7 +27,7 @@ object SafStorageAccess {
                 treeUri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
-            hasWritableTreeAccess(resolver, treeUri)
+            hasWritableTreeAccess(context, treeUri)
         } catch (_: SecurityException) {
             false
         } catch (_: IllegalArgumentException) {
@@ -34,8 +35,8 @@ object SafStorageAccess {
         }
     }
 
-    fun hasWritableTreeAccess(resolver: ContentResolver, treeUri: Uri): Boolean {
-        val tree = DocumentFile.fromTreeUri(resolver, treeUri) ?: return false
+    fun hasWritableTreeAccess(context: Context, treeUri: Uri): Boolean {
+        val tree = DocumentFile.fromTreeUri(context, treeUri) ?: return false
         return try {
             tree.exists() && tree.isDirectory && tree.canWrite()
         } catch (_: SecurityException) {
