@@ -362,7 +362,7 @@ class MediaPilotTorrentEngine(
                     } else {
                         shutdownResumePending.add(id)
                         try {
-                            handle.saveResumeData()
+                            handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
                         } catch (failure: Exception) {
                             finishShutdownResume(id)
                             recordDiagnostic("Resume request failed · $id · " +
