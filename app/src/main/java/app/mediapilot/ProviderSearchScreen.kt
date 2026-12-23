@@ -135,7 +135,7 @@ fun ProviderSearchScreen(
                 CircularProgressIndicator(strokeWidth = 2.dp)
                 Text("  Searching providers…")
             } else Text(if (finished) "Search again" else "Search releases")
-        }
+        } }
 
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
