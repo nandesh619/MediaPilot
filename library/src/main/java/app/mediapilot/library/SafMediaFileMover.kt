@@ -1,6 +1,6 @@
 package app.mediapilot.library
 
-import android.content.ContentResolver
+import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.CancellationException
@@ -27,7 +27,8 @@ data class SafMoveResult(
  * Caller must verify torrent completion and stop/release its handle first.
  * The source is deleted only after destination SHA-256 verification and finalization.
  */
-class SafMediaFileMover(private val resolver: ContentResolver) {
+class SafMediaFileMover(context: Context) {
+    private val resolver = context.contentResolver
     suspend fun moveVerified(
         sourceFile: File,
         destinationTreeUri: Uri,
@@ -45,7 +46,7 @@ class SafMediaFileMover(private val resolver: ContentResolver) {
         val sourceLength = sourceFile.length()
         val sourceModifiedAt = sourceFile.lastModified()
         val root = try {
-            DocumentFile.fromTreeUri(resolver, destinationTreeUri)
+            DocumentFile.fromTreeUri(context, destinationTreeUri)
         } catch (_: SecurityException) {
             null
         } ?: return@withContext SafMoveResult(
