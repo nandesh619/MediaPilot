@@ -56,10 +56,11 @@ class MediaPilotTorrentService : Service() {
 
             var retryDelayMs = INITIAL_RETRY_DELAY_MS
             var lastResumeSaveAt = 0L
+            var healthySince = 0L
             while (currentCoroutineContext().isActive) {
                 try {
                     currentEngine.start()
-                    retryDelayMs = INITIAL_RETRY_DELAY_MS
+                    healthySince = System.currentTimeMillis()
                     while (currentCoroutineContext().isActive) {
                         val torrents = currentEngine.snapshots()
                         val activeDownloads = torrents.count { !it.paused && !it.finished }
@@ -76,6 +77,9 @@ class MediaPilotTorrentService : Service() {
                             foregroundActive = false
                         }
                         val now = System.currentTimeMillis()
+                        if (now - healthySince >= HEALTHY_RESET_INTERVAL_MS) {
+                            retryDelayMs = INITIAL_RETRY_DELAY_MS
+                        }
                         if (now - lastResumeSaveAt >= RESUME_SAVE_INTERVAL_MS) {
                             currentEngine.saveResumeData()
                             lastResumeSaveAt = now
@@ -93,6 +97,13 @@ class MediaPilotTorrentService : Service() {
                     }
                     val detail = failure.message ?: failure.javaClass.simpleName
                     updateNotificationText("Torrent engine recovering: $detail")
+                    // Tear down a partially failed session before retrying start().
+                    // stop() resets the engine's started flag even if native shutdown reports an error.
+                    runCatching { currentEngine.stop() }
+                        .onFailure { stopFailure ->
+                            updateNotificationText("Torrent recovery shutdown warning: " +
+                                (stopFailure.message ?: stopFailure.javaClass.simpleName))
+                        }
                     delay(retryDelayMs)
                     retryDelayMs = (retryDelayMs * 2).coerceAtMost(MAX_RETRY_DELAY_MS)
                 }
@@ -107,25 +118,26 @@ class MediaPilotTorrentService : Service() {
         // Stop new monitor/save calls before taking the engine mutex for shutdown.
         scopeJob?.cancel()
         val currentEngine = engine
-        if (currentEngine != null) {
-            // stop() requests and waits briefly for fast-resume alerts before stopping
-            // libtorrent. Bound the service teardown so Android cannot hang indefinitely.
-            runBlocking(Dispatchers.IO) {
-                withTimeoutOrNull(SERVICE_SHUTDOWN_TIMEOUT_MS) {
-                    runCatching { currentEngine.stop() }
-                        .onFailure { failure ->
-                            updateNotificationText("Torrent shutdown warning: " +
-                                (failure.message ?: failure.javaClass.simpleName))
-                        }
-                }
-            }
-            engine = null
-        }
+        engine = null
         if (::importJobStore.isInitialized && scopeJob != null) {
-            // The journal recovery coroutine has been cancelled before SQLite closes.
+            // Close the journal only after its recovery coroutine has completed.
             scopeJob.invokeOnCompletion { importJobStore.close() }
         } else if (::importJobStore.isInitialized) {
             importJobStore.close()
+        }
+        if (currentEngine != null) {
+            // Never block Android's main thread in Service.onDestroy(). Keep shutdown
+            // on a dedicated thread so fast-resume alerts can be collected without ANR risk.
+            Thread({
+                runBlocking(Dispatchers.IO) {
+                    withTimeoutOrNull(SERVICE_SHUTDOWN_TIMEOUT_MS) {
+                        runCatching { currentEngine.stop() }
+                    }
+                }
+            }, "MediaPilot-engine-shutdown").apply {
+                isDaemon = false
+                start()
+            }
         }
         super.onDestroy()
     }
@@ -196,6 +208,7 @@ class MediaPilotTorrentService : Service() {
         private const val RESUME_SAVE_INTERVAL_MS = 60_000L
         private const val INITIAL_RETRY_DELAY_MS = 2_000L
         private const val MAX_RETRY_DELAY_MS = 60_000L
+        private const val HEALTHY_RESET_INTERVAL_MS = 30_000L
         private const val SERVICE_SHUTDOWN_TIMEOUT_MS = 10_000L
         const val KEEP_IDLE_SERVICE_PREF = "keep_torrent_service_idle"
 
