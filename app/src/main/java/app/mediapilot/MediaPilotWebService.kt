@@ -22,6 +22,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import app.mediapilot.providers.*
+import app.mediapilot.indexer.IndexerCategory
+import app.mediapilot.indexer.IndexerCatalog
 import kotlinx.coroutines.flow.collect
 import java.io.File
 
