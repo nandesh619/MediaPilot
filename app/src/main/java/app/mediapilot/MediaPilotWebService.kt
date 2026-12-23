@@ -21,6 +21,9 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import app.mediapilot.providers.*
+import kotlinx.coroutines.flow.collect
+import java.io.File
 
 class MediaPilotWebService : Service() {
     private var server: ApplicationEngine? = null
@@ -83,6 +86,77 @@ class MediaPilotWebService : Service() {
                             return@get
                         }
                         proxyTmdb(call, "/$type/$id", mapOf("append_to_response" to "credits,videos,watch/providers"))
+                    }
+                    get("/api/releases") {
+                        if (!requireAuthorization(call)) return@get
+                        val title = call.request.queryParameters["title"].orEmpty().trim()
+                        val type = call.request.queryParameters["type"].orEmpty()
+                        val resolution = call.request.queryParameters["resolution"].orEmpty()
+                        val language = call.request.queryParameters["language"].orEmpty()
+                        val originalLanguage = call.request.queryParameters["original_language"]
+                        val year = call.request.queryParameters["year"]?.toIntOrNull()
+                        if (title.isBlank() || type !in listOf("movie", "tv") ||
+                            resolution !in listOf("2160p", "1080p", "720p", "576p", "480p") ||
+                            language !in listOf("English", "Hindi")) {
+                            call.respond(HttpStatusCode.BadRequest, "Invalid title, type, resolution or audio preference")
+                            return@get
+                        }
+                        try {
+                            val mediaType = if (type == "movie") MediaType.MOVIE else MediaType.TV
+                            val providers = listOf(YtsApiProvider(), KnabenApiProvider(), PirateBayApiProvider()) + PublicHtmlProviders.providers()
+                            val coordinator = ProviderSearchCoordinator(providers)
+                            val found = mutableListOf<ProviderResult>()
+                            val health = JSONArray()
+                            coordinator.search(MediaQuery(title, year, mediaType)).collect { event ->
+                                when (event) {
+                                    is ProviderSearchEvent.Results -> found.addAll(event.results)
+                                    is ProviderSearchEvent.Finished -> health.put(JSONObject()
+                                        .put("provider", event.providerId)
+                                        .put("health", event.status.health.name.lowercase())
+                                        .put("error", event.status.lastError ?: JSONObject.NULL))
+                                }
+                            }
+                            val preferences = ReleaseMatchPreferences(resolution, language, originalLanguage = originalLanguage)
+                            val ranked = ReleaseMatcher.rank(found, preferences)
+                            val rows = JSONArray()
+                            ranked.forEachIndexed { index, match ->
+                                rows.put(JSONObject()
+                                    .put("rank", index + 1)
+                                    .put("provider", match.result.providerId)
+                                    .put("title", match.result.releaseTitle)
+                                    .put("magnet", match.result.magnetUri ?: JSONObject.NULL)
+                                    .put("resolution", match.metadata.resolution)
+                                    .put("source", match.metadata.source)
+                                    .put("language_verified", match.languageVerified)
+                                    .put("language_reason", match.languageReason)
+                                    .put("seeders", match.result.seeders ?: 0)
+                                    .put("leechers", match.result.leechers ?: 0)
+                                    .put("size_bytes", match.result.sizeBytes ?: JSONObject.NULL))
+                            }
+                            call.respondText(JSONObject().put("results", rows).put("provider_status", health).toString(), ContentType.Application.Json)
+                        } catch (error: Exception) {
+                            call.respond(HttpStatusCode.BadGateway, error.message ?: "Release search failed")
+                        }
+                    }
+                    post("/api/download") {
+                        if (!requireAuthorization(call)) return@post
+                        try {
+                            val body = JSONObject(call.receiveText())
+                            val magnet = body.optString("magnet").trim()
+                            if (!magnet.startsWith("magnet:?", ignoreCase = true)) {
+                                call.respond(HttpStatusCode.BadRequest, "A valid magnet link is required")
+                                return@post
+                            }
+                            val engine = MediaPilotTorrentService.engine
+                                ?: run {
+                                    call.respond(HttpStatusCode.ServiceUnavailable, "Torrent service is starting. Try again shortly.")
+                                    return@post
+                                }
+                            engine.addMagnet(magnet, File(filesDir, "downloads"))
+                            call.respondText(JSONObject().put("status", "added").toString(), ContentType.Application.Json)
+                        } catch (error: Exception) {
+                            call.respond(HttpStatusCode.BadGateway, error.message ?: "Could not add download")
+                        }
                     }
                     get("/api/recommendations") {
                         if (!requireAuthorization(call)) return@get
@@ -202,7 +276,7 @@ h2{font-size:21px;margin:0}.grid{display:grid;grid-template-columns:repeat(auto-
 #status{min-height:24px;color:var(--muted);margin:12px 0}.token{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}.token input{flex:1;min-width:220px}
 .detail{display:grid;grid-template-columns:minmax(150px,260px) 1fr;gap:24px;background:var(--panel);padding:20px;border-radius:18px}
 .detail img{width:100%;border-radius:12px}.detail h2{font-size:30px;margin:4px 0 10px}.detail p{line-height:1.55}
-.backdrop{width:100%;max-height:390px;object-fit:cover;border-radius:16px;margin-bottom:18px}.subsection{margin:24px 0}.subsection h3{margin:0 0 12px;font-size:19px}.people{display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:12px}.person{background:var(--panel);border-radius:12px;overflow:hidden}.person img{width:100%;aspect-ratio:2/3;object-fit:cover}.person div{padding:8px;font-size:13px}.person b{display:block}.season{padding:12px;background:var(--panel);border-radius:12px}.season b{display:block}.trailer{display:inline-block;color:var(--accent);padding:10px 0}
+.backdrop{width:100%;max-height:390px;object-fit:cover;border-radius:16px;margin-bottom:18px}.release-panel{margin-top:18px;padding:14px;background:#111a28;border:1px solid var(--line);border-radius:14px}.release-panel h3{margin:0 0 12px}.release-controls{display:flex;gap:8px;flex-wrap:wrap}.release-controls select{flex:1;min-width:110px}.release-list{display:grid;gap:10px;margin-top:12px}.release-card{padding:12px;border:1px solid var(--line);border-radius:12px}.release-card b{display:block;line-height:1.4}.release-card p{font-size:13px;margin:7px 0}.release-card button{margin-top:6px}.subsection{margin:24px 0}.subsection h3{margin:0 0 12px;font-size:19px}.people{display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:12px}.person{background:var(--panel);border-radius:12px;overflow:hidden}.person img{width:100%;aspect-ratio:2/3;object-fit:cover}.person div{padding:8px;font-size:13px}.person b{display:block}.season{padding:12px;background:var(--panel);border-radius:12px}.season b{display:block}.trailer{display:inline-block;color:var(--accent);padding:10px 0}
 .pills{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0}.pill{border:1px solid var(--line);padding:5px 9px;border-radius:999px;color:var(--muted);font-size:12px}
 .hidden{display:none!important}.empty{padding:25px;border:1px dashed var(--line);border-radius:14px;color:var(--muted)}
 @media(max-width:620px){.detail{grid-template-columns:110px 1fr;padding:13px;gap:13px}.detail h2{font-size:22px}.grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:11px}}
@@ -246,8 +320,25 @@ async function showDetails(id,type){
   [d.release_date||d.first_air_date,d.vote_average?'★ '+Number(d.vote_average).toFixed(1)+'/10':'',d.original_language?.toUpperCase(),runtime,d.status].filter(Boolean).forEach(v=>{const p=document.createElement('span');p.className='pill';p.textContent=v;meta.append(p)});
   const genres=document.createElement('div');genres.className='pills';(d.genres||[]).forEach(g=>{const p=document.createElement('span');p.className='pill';p.textContent=g.name;genres.append(p)});
   const overview=document.createElement('p');overview.textContent=d.overview||'No overview available.';
+  const releasePanel=document.createElement('div');releasePanel.className='release-panel';
+  const releaseTitle=document.createElement('h3');releaseTitle.textContent='Find a release';
+  const controls=document.createElement('div');controls.className='release-controls';
+  const quality=document.createElement('select');['2160p','1080p','720p','576p','480p'].forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=v;quality.append(o)});quality.value='1080p';
+  const audio=document.createElement('select');['English','Hindi'].forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=v;audio.append(o)});
+  const find=document.createElement('button');find.className='primary';find.textContent='Search releases';
+  const releaseStatus=document.createElement('p');releaseStatus.className='muted';
+  const releaseList=document.createElement('div');releaseList.className='release-list';
+  controls.append(quality,audio,find);releasePanel.append(releaseTitle,controls,releaseStatus,releaseList);
+  find.addEventListener('click',async()=>{find.disabled=true;releaseList.replaceChildren();releaseStatus.textContent='Searching built-in torrent providers…';try{
+   const params=new URLSearchParams({title:titleName(d,type),type,resolution:quality.value,language:audio.value,original_language:d.original_language||'',year:(d.release_date||d.first_air_date||'').slice(0,4)});
+   const data=await api('/api/releases?'+params.toString());const rows=data.results||[];releaseStatus.textContent=rows.length+' matching releases · '+(data.provider_status||[]).filter(x=>x.health==='healthy').length+' providers healthy';
+   rows.forEach(r=>{const card=document.createElement('article');card.className='release-card';const name=document.createElement('b');name.textContent=r.title;const meta=document.createElement('p');meta.className='muted';meta.textContent=[r.provider,r.resolution,r.source,r.language_reason,r.seeders+' seeders',r.size_bytes?((r.size_bytes/1073741824).toFixed(2)+' GB'):'Size unknown'].filter(Boolean).join(' · ');card.append(name,meta);
+    if(r.magnet){const add=document.createElement('button');add.className='primary';add.textContent='Download';add.addEventListener('click',async()=>{add.disabled=true;try{await fetch('/api/download',{method:'POST',headers:{'Content-Type':'application/json','X-MediaPilot-Token':token.value.trim()},body:JSON.stringify({magnet:r.magnet})}).then(async res=>{if(!res.ok)throw Error(await res.text());return res.json()});add.textContent='Added to downloads'}catch(e){add.disabled=false;releaseStatus.textContent=e.message}});card.append(add)}else{const note=document.createElement('span');note.className='muted';note.textContent='Torrent file link only — direct import not yet supported';card.append(note)}releaseList.append(card)});
+   if(!rows.length)releaseStatus.textContent='No eligible results. Try another resolution or audio preference.';
+  }catch(e){releaseStatus.textContent=e.message}finally{find.disabled=false}});
+
   const back=document.createElement('button');back.textContent='← Back to results';back.addEventListener('click',()=>{section.classList.add('hidden');$('#resultsSection').classList.remove('hidden')});
-  info.append(h,meta,genres,overview,back);wrap.append(img,info);section.append(wrap);
+  info.append(h,meta,genres,overview,releasePanel,back);wrap.append(img,info);section.append(wrap);
   const cast=(d.credits?.cast||[]).slice(0,12);
   if(cast.length){const s=addSection('Cast');const grid=document.createElement('div');grid.className='people';cast.forEach(p=>{const card=document.createElement('div');card.className='person';const photo=document.createElement('img');photo.loading='lazy';photo.src=p.profile_path?'https://image.tmdb.org/t/p/w342'+p.profile_path:'';photo.alt='';const text=document.createElement('div');const name=document.createElement('b');name.textContent=p.name||'Unknown';const role=document.createElement('span');role.className='muted';role.textContent=p.character||'';text.append(name,role);card.append(photo,text);grid.append(card)});s.append(grid)}
   const crew=(d.credits?.crew||[]).filter(p=>['Director','Creator','Executive Producer','Writer'].includes(p.job)).slice(0,8);
