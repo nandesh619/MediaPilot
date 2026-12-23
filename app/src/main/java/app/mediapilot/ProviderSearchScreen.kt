@@ -39,6 +39,7 @@ fun ProviderSearchScreen(
     var languageMenu by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
+    var autoGrabBest by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val mediaType = if (title.mediaType == TmdbMediaType.MOVIE) ProviderMediaType.MOVIE else ProviderMediaType.TV
@@ -121,6 +122,12 @@ fun ProviderSearchScreen(
                     searching = false
                     finished = true
                     onProviderStatusesChange(statuses.toList())
+                    if (autoGrabBest) {
+                        ReleaseMatcher.bestOrNull(
+                            results.toList(),
+                            ReleaseMatchPreferences(selectedResolution, selectedLanguage, seasonText.toIntOrNull(), episodeText.toIntOrNull())
+                        )?.result?.let(onDownload)
+                    }
                 }
             }
         }, enabled = !searching, modifier = Modifier.fillMaxWidth()) {
@@ -129,6 +136,16 @@ fun ProviderSearchScreen(
                 Text("  Searching providers…")
             } else Text(if (finished) "Search again" else "Search releases")
         }
+
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Auto-grab best match", style = MaterialTheme.typography.titleSmall)
+                    Text("Add the top eligible result after search finishes.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = autoGrabBest, onCheckedChange = { autoGrabBest = it })
+            }
+        } }
 
         error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
 
