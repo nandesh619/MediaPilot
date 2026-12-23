@@ -11,11 +11,7 @@ object MediaNamingStrategy {
         return "$folder/$folder.${safeExtension(extension)}"
     }
 
-    fun episodePath(
-        series: SeriesIdentity,
-        episode: EpisodeIdentity,
-        extension: String
-    ): String {
+    fun episodePath(series: SeriesIdentity, episode: EpisodeIdentity, extension: String): String {
         require(episode.season >= 0 && episode.episode >= 0) { "Season and episode numbers must not be negative." }
         val show = safeName(series.title)
         val seasonFolder = "Season ${episode.season.toString().padStart(2, '0')}"
@@ -24,12 +20,7 @@ object MediaNamingStrategy {
         return "$show/$seasonFolder/$show - $code$episodeTitle.${safeExtension(extension)}"
     }
 
-    fun multiEpisodePath(
-        series: SeriesIdentity,
-        season: Int,
-        episodes: List<Int>,
-        extension: String
-    ): String {
+    fun multiEpisodePath(series: SeriesIdentity, season: Int, episodes: List<Int>, extension: String): String {
         require(season >= 0 && episodes.isNotEmpty() && episodes.all { it >= 0 }) {
             "A valid season and at least one non-negative episode are required."
         }
@@ -52,9 +43,14 @@ object MediaNamingStrategy {
     }
 
     private fun safeName(value: String): String {
-        val cleaned = value.replace(Regex("[\\\\/:*?\\"<>|]"), " ")
-            .replace(Regex("\\s+"), " ").trim().trim('.')
-        require(cleaned.isNotBlank() && cleaned != "." && cleaned != "..") { "Media name is empty or invalid." }
+        val invalid = setOf('\\', '/', ':', '*', '?', '"', '<', '>', '|')
+        val cleaned = value.map { if (it in invalid) ' ' else it }.joinToString("")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trim('.')
+        require(cleaned.isNotBlank() && cleaned != "." && cleaned != "..") {
+            "Media name is empty or invalid."
+        }
         return cleaned
     }
 
