@@ -115,13 +115,33 @@ class MediaPilotTorrentEngine(
     suspend fun start() = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             if (!started) {
-                session.start()
-                session.addListener(resumeAlertListener)
-                started = true
+                // Treat native startup and listener registration as one guarded
+                // initialization step. If either throws after libtorrent has partially
+                // initialized, attempt native teardown even though started is still false.
+                try {
+                    session.start()
+                    session.addListener(resumeAlertListener)
+                    started = true
+                } catch (startupFailure: Exception) {
+                    try {
+                        session.stop()
+                    } catch (cleanupFailure: Exception) {
+                        startupFailure.addSuppressed(cleanupFailure)
+                        recordDiagnostic(
+                            "Partial session startup cleanup failed: " +
+                                (cleanupFailure.message ?: cleanupFailure.javaClass.simpleName)
+                        )
+                    } finally {
+                        started = false
+                    }
+                    throw IllegalStateException(
+                        "Unable to start torrent session",
+                        startupFailure
+                    )
+                }
                 val persistedEntries = try {
                     queueStore.load()
                 } catch (failure: Exception) {
-                    // Do not leave a half-started session behind when the queue cannot be read.
                     try {
                         session.stop()
                     } finally {
@@ -131,12 +151,8 @@ class MediaPilotTorrentEngine(
                 }
                 persistedEntries.forEach { entry ->
                     try {
-                        // libtorrent parses hex/base32 btih and btmh topics and supplies its
-                        // canonical best hash (including the v2 identity for hybrid magnets).
                         val canonicalId = canonicalTorrentId(entry.magnetUri)
                         if (!entry.id.equals(canonicalId, ignoreCase = true)) {
-                            // Commit the replacement before deleting the old key. A crash between
-                            // these operations now leaves at least one recoverable queue entry.
                             queueStore.upsert(entry.copy(id = canonicalId))
                             queueStore.remove(entry.id)
                         }
@@ -178,6 +194,8 @@ class MediaPilotTorrentEngine(
                         restoreFailures.remove(canonicalId)
                     } catch (failure: Exception) {
                         restoreFailures[entry.id] = failure.message ?: failure.javaClass.simpleName
+                        recordDiagnostic("Queue restore failed · ${entry.id} · " +
+                            (failure.message ?: failure.javaClass.simpleName))
                     }
                 }
             }
@@ -193,21 +211,53 @@ class MediaPilotTorrentEngine(
             check(started) { "Torrent engine is not started" }
             require(magnetUri.startsWith("magnet:?", ignoreCase = true)) { "Invalid magnet URI" }
             val torrentId = canonicalTorrentId(magnetUri)
+
+            // Make addMagnet idempotent. A repeated UI tap or retry must not create
+            // a second native handle or overwrite the user's original save location.
+            val existing = queueStore.load().firstOrNull { it.id.equals(torrentId, true) }
+            if (existing != null) {
+                val alreadyActive = session.torrentHandles.any {
+                    it.isValid && it.infoHash().toHex().equals(torrentId, true)
+                }
+                if (!alreadyActive) {
+                    val directory = File(existing.saveDirectory)
+                    if (!directory.exists() && !directory.mkdirs()) {
+                        error("Unable to restore download directory: $directory")
+                    }
+                    session.download(existing.magnetUri, directory, TorrentFlags.AUTO_MANAGED)
+                }
+                return@withLock
+            }
+
             val torrentDirectory = File(saveDirectory, torrentId)
             if (!torrentDirectory.exists() && !torrentDirectory.mkdirs()) {
                 error("Unable to create download directory: $torrentDirectory")
             }
             require(torrentDirectory.isDirectory) { "Download path is not a directory" }
-            session.download(magnetUri, torrentDirectory, TorrentFlags.AUTO_MANAGED)
-            val actualId = torrentId
-            queueStore.upsert(
-                TorrentQueueEntry(
-                    id = actualId,
-                    magnetUri = magnetUri,
-                    saveDirectory = torrentDirectory.absolutePath,
-                    paused = false
-                )
+
+            val entry = TorrentQueueEntry(
+                id = torrentId,
+                magnetUri = magnetUri,
+                saveDirectory = torrentDirectory.absolutePath,
+                paused = false
             )
+
+            // Commit the durable intent before touching libtorrent. If the process
+            // dies between these operations, start() will reconstruct the handle
+            // from this queue record. If native activation fails, keep the record:
+            // it remains retryable on the next service restart rather than losing
+            // the user's requested download.
+            queueStore.upsert(entry)
+            try {
+                session.download(magnetUri, torrentDirectory, TorrentFlags.AUTO_MANAGED)
+            } catch (failure: Exception) {
+                recordDiagnostic("Torrent activation deferred · $torrentId · " +
+                    (failure.message ?: failure.javaClass.simpleName))
+                throw IllegalStateException(
+                    "Torrent saved in queue but could not start yet; it will retry after service restart",
+                    failure
+                )
+            }
         }
     }
 
@@ -295,6 +345,41 @@ class MediaPilotTorrentEngine(
         }
     }
 
+    /** Pause every unfinished torrent and persist each user's pause choice. */
+    suspend fun pauseAll() = withContext(Dispatchers.IO) {
+        sessionMutex.withLock {
+            check(started) { "Torrent engine is not started" }
+            val entries = queueStore.load().associateBy { it.id.lowercase() }
+            session.torrentHandles.forEach { handle ->
+                if (handle.isValid && !handle.status(TorrentHandle.QUERY_NAME).isFinished()) {
+                    val id = handle.infoHash().toHex()
+                    handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
+                    handle.pause()
+                    entries[id.lowercase()]?.let { queueStore.upsert(it.copy(paused = true)) }
+                }
+            }
+        }
+    }
+
+    /** Resume every user-paused torrent and persist the resumed state. */
+    suspend fun resumeAll() = withContext(Dispatchers.IO) {
+        sessionMutex.withLock {
+            check(started) { "Torrent engine is not started" }
+            val entries = queueStore.load().associateBy { it.id.lowercase() }
+            session.torrentHandles.forEach { handle ->
+                if (handle.isValid && !handle.status(TorrentHandle.QUERY_NAME).isFinished()) {
+                    val id = handle.infoHash().toHex()
+                    val flags = handle.status(TorrentHandle.QUERY_NAME).flags()
+                    if (flags.and_(TorrentFlags.PAUSED).nonZero()) {
+                        handle.setFlags(TorrentFlags.AUTO_MANAGED)
+                        handle.resume()
+                        entries[id.lowercase()]?.let { queueStore.upsert(it.copy(paused = false)) }
+                    }
+                }
+            }
+        }
+    }
+
     /** Ask trackers and DHT for fresh peers without changing the user's pause choice. */
     suspend fun retryConnections(id: String) = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
@@ -345,42 +430,45 @@ class MediaPilotTorrentEngine(
     suspend fun stop() = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             if (started) {
-                val handles = session.torrentHandles.filter { handle ->
-                    handle.isValid && handle.status(TorrentHandle.QUERY_NAME).hasMetadata()
-                }
-                // Pause the session (not individual torrents) so the fast-resume
-                // snapshot reflects data already flushed to disk without persisting
-                // every torrent as user-paused.
-                session.pause()
-                val latch = CountDownLatch(handles.size)
-                shutdownResumeLatch = latch
-                shutdownResumePending.clear()
-                handles.forEach { handle ->
-                    val id = runCatching { handle.infoHash().toHex() }.getOrNull()
-                    if (id == null) {
-                        latch.countDown()
-                    } else {
-                        shutdownResumePending.add(id)
-                        try {
-                            handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
-                        } catch (failure: Exception) {
-                            finishShutdownResume(id)
-                            recordDiagnostic("Resume request failed · $id · " +
-                                (failure.message ?: failure.javaClass.simpleName))
+                try {
+                    val handles = session.torrentHandles.filter { handle ->
+                        handle.isValid && handle.status(TorrentHandle.QUERY_NAME).hasMetadata()
+                    }
+                    session.pause()
+                    val latch = CountDownLatch(handles.size)
+                    shutdownResumeLatch = latch
+                    shutdownResumePending.clear()
+                    handles.forEach { handle ->
+                        val id = runCatching { handle.infoHash().toHex() }.getOrNull()
+                        if (id == null) {
+                            latch.countDown()
+                        } else {
+                            shutdownResumePending.add(id)
+                            try {
+                                handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
+                            } catch (failure: Exception) {
+                                finishShutdownResume(id)
+                                recordDiagnostic("Resume request failed · $id · " +
+                                    (failure.message ?: failure.javaClass.simpleName))
+                            }
                         }
                     }
-                }
-                if (handles.isNotEmpty()) {
-                    val completed = runCatching { latch.await(8, TimeUnit.SECONDS) }.getOrDefault(false)
-                    if (!completed) {
-                        recordDiagnostic("Shutdown resume save timed out · " +
-                            shutdownResumePending.size + " torrent(s) pending")
+                    if (handles.isNotEmpty()) {
+                        val completed = runCatching { latch.await(8, TimeUnit.SECONDS) }.getOrDefault(false)
+                        if (!completed) {
+                            recordDiagnostic("Shutdown resume save timed out · " +
+                                shutdownResumePending.size + " torrent(s) pending")
+                        }
+                    }
+                } finally {
+                    shutdownResumePending.clear()
+                    shutdownResumeLatch = null
+                    try {
+                        session.stop()
+                    } finally {
+                        started = false
                     }
                 }
-                shutdownResumePending.clear()
-                shutdownResumeLatch = null
-                session.stop()
-                started = false
             }
         }
     }
