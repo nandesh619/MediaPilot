@@ -3,6 +3,7 @@ package app.mediapilot.library
 import android.content.ContentResolver
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -144,6 +145,10 @@ class SafMediaFileMover(private val resolver: ContentResolver) {
                 throw IllegalStateException("Source changed during copy; source was retained.")
             }
         } catch (error: Exception) {
+            if (error is CancellationException) {
+                runCatching { temp.delete() }
+                throw error
+            }
             val removed = runCatching { temp.delete() }.getOrDefault(false)
             return@withContext SafMoveResult(
                 SafMoveStatus.COPY_FAILED,
@@ -225,7 +230,8 @@ class SafMediaFileMover(private val resolver: ContentResolver) {
         SafMoveResult(SafMoveStatus.MOVED, finalFile.uri, "Destination verified and source removed.")
     }
 
-    internal fun validateRelativePath(relativePath: String): List<String>? {
+    companion object {
+        internal fun validateRelativePath(relativePath: String): List<String>? {
         if (relativePath.isBlank() || relativePath.startsWith('/') || relativePath.endsWith('/')) return null
         val segments = relativePath.split('/')
         if (segments.any { segment ->
@@ -233,7 +239,8 @@ class SafMediaFileMover(private val resolver: ContentResolver) {
                     segment.contains('\\\\') || segment.contains('\u0000')
             }
         ) return null
-        return segments
+            return segments
+        }
     }
 
     private fun sourceSnapshotUnchanged(file: File, length: Long, modifiedAt: Long): Boolean =
