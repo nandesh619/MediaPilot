@@ -62,7 +62,9 @@ class MonitoringWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 repeat(20) {
                     if (engine == null) { delay(500); engine = MediaPilotTorrentService.engine }
                 }
-                engine?.addMagnet(best.result.magnetUri!!, File(applicationContext.filesDir, "downloads"))
+                val readyEngine = engine ?: error("Torrent engine did not become ready; monitoring search will be retried")
+                readyEngine.addMagnet(best.result.magnetUri!!, File(applicationContext.filesDir, "downloads"))
+                // Only mark the title as grabbed after addMagnet succeeds.
                 updateRecord(prefs, records, id, "download_started", best.result.releaseTitle)
                 return Result.success()
             }
