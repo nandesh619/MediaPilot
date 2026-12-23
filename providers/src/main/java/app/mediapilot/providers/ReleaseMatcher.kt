@@ -43,7 +43,7 @@ object ReleaseMatcher {
         preferences: ReleaseMatchPreferences,
     ): List<RankedRelease> {
         val language = preferences.audioLanguage.trim()
-        return results.mapNotNull { result ->
+        return deduplicate(results).mapNotNull { result ->
             val metadata = ReleaseParser.parse(result.releaseTitle)
             if (!metadata.resolution.equals(preferences.resolution.trim(), ignoreCase = true)) return@mapNotNull null
             if (metadata.audioLanguages.none { it.equals(language, ignoreCase = true) }) return@mapNotNull null
@@ -66,6 +66,31 @@ object ReleaseMatcher {
                 .thenBy { it.result.sizeBytes ?: Long.MAX_VALUE }
                 .thenBy { it.result.releaseTitle.lowercase() }
         )
+    }
+
+
+    /**
+     * Collapse the same payload returned by multiple indexers. Prefer the copy with
+     * the healthiest swarm; fall back to normalized release title + known size.
+     */
+    fun deduplicate(results: List<ProviderResult>): List<ProviderResult> {
+        fun key(result: ProviderResult): String {
+            val hash = result.infoHash?.lowercase()
+                ?: Regex("(?i)xt=urn:btih:([a-z0-9]{32,40})").find(result.magnetUri.orEmpty())?.groupValues?.get(1)?.lowercase()
+            if (!hash.isNullOrBlank()) return "hash:$hash"
+            val normalizedTitle = result.releaseTitle.lowercase()
+                .replace(Regex("[^a-z0-9]+"), " ")
+                .replace(Regex("\\b(?:proper|repack|internal)\\b"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            return "title:$normalizedTitle:size:" + (result.sizeBytes?.toString() ?: "unknown")
+        }
+        return results.groupBy(::key).values.map { copies ->
+            copies.maxWithOrNull(
+                compareBy<ProviderResult> { it.seeders ?: -1 }
+                    .thenBy { swarmRatio(it.seeders, it.leechers) }
+            )!!
+        }
     }
 
     private fun swarmRatio(seeders: Int?, leechers: Int?): Double {
