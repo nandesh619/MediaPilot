@@ -1,109 +1,70 @@
 package app.mediapilot.providers
 
 /**
- * Metadata inferred from a release name. Unknown fields stay null; the parser never guesses.
+ * The only user-selected matching preferences in V1 are resolution and audio language.
+ * Seeder health and source quality are evaluated automatically.
  */
-data class ReleaseMetadata(
-    val resolution: String? = null,
-    val source: String? = null,
-    val videoCodec: String? = null,
-    val audioCodecs: Set<String> = emptySet(),
-    val audioLanguages: Set<String> = emptySet(),
-    val isMultiAudio: Boolean = false,
-    val releaseFlags: Set<String> = emptySet(),
-    val releaseGroup: String? = null,
-    val season: Int? = null,
-    val episode: Int? = null,
+data class ReleaseMatchPreferences(
+    val resolution: String,
+    val audioLanguage: String,
+) {
+    init {
+        require(resolution.isNotBlank())
+        require(audioLanguage.isNotBlank())
+    }
+}
+
+data class RankedRelease(
+    val result: ProviderResult,
+    val metadata: ReleaseMetadata,
+    val qualityTier: Int,
 )
 
-object ReleaseParser {
-    private val resolutionPatterns = listOf(
-        Regex("(?i)(?<![a-z0-9])2160p(?![a-z0-9])") to "2160p",
-        Regex("(?i)(?<![a-z0-9])1080p(?![a-z0-9])") to "1080p",
-        Regex("(?i)(?<![a-z0-9])720p(?![a-z0-9])") to "720p",
-        Regex("(?i)(?<![a-z0-9])576p(?![a-z0-9])") to "576p",
-        Regex("(?i)(?<![a-z0-9])480p(?![a-z0-9])") to "480p",
-        Regex("(?i)(?<![a-z0-9])4k(?![a-z0-9])") to "2160p",
-    )
-    private val sourcePatterns = listOf(
-        "BluRay" to Regex("(?i)(?<![a-z0-9])(?:blu[ ._-]?ray|bdrip|brrip)(?![a-z0-9])"),
-        "WEB-DL" to Regex("(?i)(?<![a-z0-9])web[ ._-]?dl(?![a-z0-9])"),
-        "WEBRip" to Regex("(?i)(?<![a-z0-9])web[ ._-]?rip(?![a-z0-9])"),
-        "HDTV" to Regex("(?i)(?<![a-z0-9])hdtv(?![a-z0-9])"),
-        "DVDRip" to Regex("(?i)(?<![a-z0-9])dvd[ ._-]?rip(?![a-z0-9])"),
-        "CAM" to Regex("(?i)(?<![a-z0-9])(?:hd)?cam(?![a-z0-9])"),
-        "TELESYNC" to Regex("(?i)(?<![a-z0-9])(?:hd)?ts(?![a-z0-9])"),
-        "DVDScr" to Regex("(?i)(?<![a-z0-9])dvd[ ._-]?scr(?![a-z0-9])"),
-    )
-    private val flagPatterns = mapOf(
-        "CAM" to Regex("(?i)(?<![a-z0-9])(?:hd)?cam(?![a-z0-9])"),
-        "TS" to Regex("(?i)(?<![a-z0-9])(?:hd)?ts(?![a-z0-9])"),
-        "TELESYNC" to Regex("(?i)(?<![a-z0-9])telesync(?![a-z0-9])"),
-        "TELECINE" to Regex("(?i)(?<![a-z0-9])tc(?![a-z0-9])"),
-        "DVDSCR" to Regex("(?i)(?<![a-z0-9])dvd[ ._-]?scr(?![a-z0-9])"),
-        "WORKPRINT" to Regex("(?i)(?<![a-z0-9])workprint(?![a-z0-9])"),
-        "LOW_QUALITY" to Regex("(?i)(?<![a-z0-9])(?:screener|scr)(?![a-z0-9])"),
-    )
-    private val languageAliases = mapOf(
-        "English" to listOf("english", "eng"),
-        "Hindi" to listOf("hindi", "hin"),
-        "Marathi" to listOf("marathi", "mar"),
-        "Telugu" to listOf("telugu", "tel"),
-        "Tamil" to listOf("tamil", "tam"),
-        "Malayalam" to listOf("malayalam", "mal"),
-        "Bengali" to listOf("bengali", "ben"),
-        "Japanese" to listOf("japanese", "jpn"),
-        "Korean" to listOf("korean", "kor"),
-        "Spanish" to listOf("spanish", "spa"),
-        "French" to listOf("french", "fre", "fra"),
-        "German" to listOf("german", "ger", "deu"),
-        "Chinese" to listOf("chinese", "chi", "zho"),
-        "Russian" to listOf("russian", "rus"),
-        "Arabic" to listOf("arabic", "ara"),
+object ReleaseMatcher {
+    private val sourceQuality = mapOf(
+        "BluRay" to 5,
+        "WEB-DL" to 4,
+        "WEBRip" to 3,
+        "HDTV" to 2,
+        "DVDRip" to 1,
     )
 
-    fun parse(releaseTitle: String): ReleaseMetadata {
-        val title = releaseTitle.trim()
-        if (title.isEmpty()) return ReleaseMetadata()
+    /**
+     * Hard filters first: exact requested resolution/language, no known poor-source flags,
+     * and at least one reported seeder. Unknown health is not treated as reliable.
+     *
+     * Eligible releases are ordered by swarm health, then source quality, then file size.
+     * File size is deliberately the final tie-breaker.
+     */
+    fun rank(
+        results: List<ProviderResult>,
+        preferences: ReleaseMatchPreferences,
+    ): List<RankedRelease> {
+        val language = preferences.audioLanguage.trim()
+        return results.mapNotNull { result ->
+            val metadata = ReleaseParser.parse(result.releaseTitle)
+            if (!metadata.resolution.equals(preferences.resolution.trim(), ignoreCase = true)) return@mapNotNull null
+            if (metadata.audioLanguages.none { it.equals(language, ignoreCase = true) }) return@mapNotNull null
+            if (ReleaseParser.isDisallowedQuality(metadata)) return@mapNotNull null
 
-        val resolution = resolutionPatterns.firstOrNull { it.first.containsMatchIn(title) }?.second
-        val source = sourcePatterns.firstOrNull { it.second.containsMatchIn(title) }?.first
-        val codec = when {
-            Regex("(?i)(?<![a-z0-9])(?:x265|h\\.265|hevc)(?![a-z0-9])").containsMatchIn(title) -> "HEVC"
-            Regex("(?i)(?<![a-z0-9])(?:x264|h\\.264|avc)(?![a-z0-9])").containsMatchIn(title) -> "AVC"
-            Regex("(?i)(?<![a-z0-9])av1(?![a-z0-9])").containsMatchIn(title) -> "AV1"
-            else -> null
-        }
-        val audioCodecs = buildSet {
-            if (Regex("(?i)(?<![a-z0-9])(?:truehd|dts[ ._-]?hd(?:[ ._-]?ma)?)(?![a-z0-9])").containsMatchIn(title)) add("DTS-HD/TrueHD")
-            if (Regex("(?i)(?<![a-z0-9])(?:dts|dtshd)(?![a-z0-9])").containsMatchIn(title)) add("DTS")
-            if (Regex("(?i)(?<![a-z0-9])(?:eac3|ddp?5?1|ac3)(?![a-z0-9])").containsMatchIn(title)) add("Dolby Digital")
-            if (Regex("(?i)(?<![a-z0-9])(?:aac|aac2\\.0)(?![a-z0-9])").containsMatchIn(title)) add("AAC")
-            if (Regex("(?i)(?<![a-z0-9])flac(?![a-z0-9])").containsMatchIn(title)) add("FLAC")
-        }
-        val languages = languageAliases.filterValues { aliases ->
-            aliases.any { alias -> Regex("(?i)(?<![a-z])" + Regex.escape(alias) + "(?![a-z])").containsMatchIn(title) }
-        }.keys
-        val multiAudio = Regex("(?i)(?<![a-z0-9])(?:multi[ ._-]?audio|dual[ ._-]?audio|multi)(?![a-z0-9])").containsMatchIn(title)
-        val flags = flagPatterns.filterValues { it.containsMatchIn(title) }.keys
-        val episode = Regex("(?i)S(\\d{1,2})[ ._-]*E(\\d{1,3})").find(title)
-        val releaseGroup = Regex("-([A-Za-z0-9][A-Za-z0-9._]{1,30})$").find(title)?.groupValues?.get(1)
-            ?.takeUnless { it.equals("rarbg", true) && title.length < 10 }
+            val seeders = result.seeders ?: return@mapNotNull null
+            if (seeders < 1) return@mapNotNull null
 
-        return ReleaseMetadata(
-            resolution = resolution,
-            source = source,
-            videoCodec = codec,
-            audioCodecs = audioCodecs,
-            audioLanguages = languages,
-            isMultiAudio = multiAudio || languages.size > 1,
-            releaseFlags = flags,
-            releaseGroup = releaseGroup,
-            season = episode?.groupValues?.get(1)?.toIntOrNull(),
-            episode = episode?.groupValues?.get(2)?.toIntOrNull(),
+            RankedRelease(
+                result = result,
+                metadata = metadata,
+                qualityTier = sourceQuality[metadata.source] ?: 0,
+            )
+        }.sortedWith(
+            compareByDescending<RankedRelease> { it.result.seeders ?: 0 }
+                .thenByDescending { it.qualityTier }
+                .thenBy { it.result.sizeBytes ?: Long.MAX_VALUE }
+                .thenBy { it.result.releaseTitle.lowercase() }
         )
     }
 
-    fun isDisallowedQuality(metadata: ReleaseMetadata): Boolean =
-        metadata.releaseFlags.any { it in setOf("CAM", "TS", "TELESYNC", "TELECINE", "DVDSCR", "WORKPRINT", "LOW_QUALITY") }
+    fun bestOrNull(
+        results: List<ProviderResult>,
+        preferences: ReleaseMatchPreferences,
+    ): RankedRelease? = rank(results, preferences).firstOrNull()
 }
