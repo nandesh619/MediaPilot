@@ -43,7 +43,7 @@ class FreeJavTorrentProvider : TorrentProvider {
                 ?: return@mapNotNull null
             if (title.isBlank()) return@mapNotNull null
             ProviderResult(
-                providerId = id,
+                providerId = this@FreeJavTorrentProvider.id,
                 releaseTitle = title,
                 torrentUrl = "https://www.freejavtorrent.com/dl.php?t=$id",
                 sizeBytes = Regex("""\\[(\\d+(?:\\.\\d+)?\\s?[KMGT]B)\\]""")
