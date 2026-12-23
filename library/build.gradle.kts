@@ -12,4 +12,8 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 }
-dependencies { implementation(project(":core")) }
+dependencies {
+    implementation(project(":core"))
+    implementation(project(":tmdb"))
+    testImplementation("junit:junit:4.13.2")
+}
