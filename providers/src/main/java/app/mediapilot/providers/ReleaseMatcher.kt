@@ -6,12 +6,17 @@ data class ReleaseMatchPreferences(
     val season: Int? = null,
     val episode: Int? = null,
     val originalLanguage: String? = null,
+    val expectedTitle: String? = null,
+    val year: Int? = null,
+    val mediaType: MediaType? = null,
 ) {
     init {
         require(resolution.isNotBlank())
         require(audioLanguage.isNotBlank())
         require(season == null || season > 0)
         require(episode == null || episode > 0)
+        require(year == null || year in 1870..2100)
+        require(expectedTitle == null || expectedTitle.isNotBlank())
     }
 }
 
@@ -36,6 +41,10 @@ object ReleaseMatcher {
     fun rank(results: List<ProviderResult>, preferences: ReleaseMatchPreferences): List<RankedRelease> {
         return deduplicate(results).mapNotNull { result ->
             val metadata = ReleaseParser.parse(result.releaseTitle)
+            if (!matchesRequestedTitle(result.releaseTitle, preferences.expectedTitle)) return@mapNotNull null
+            if (preferences.mediaType == MediaType.MOVIE && preferences.year != null &&
+                !Regex("(?<!\\\\d)" + preferences.year + "(?!\\\\d)").containsMatchIn(result.releaseTitle)
+            ) return@mapNotNull null
             if (!metadata.resolution.equals(preferences.resolution.trim(), ignoreCase = true)) return@mapNotNull null
             if (preferences.season != null && metadata.season != preferences.season) return@mapNotNull null
             if (preferences.episode != null && metadata.episode != preferences.episode) return@mapNotNull null
@@ -69,6 +78,18 @@ object ReleaseMatcher {
                 .thenBy { it.result.sizeBytes ?: Long.MAX_VALUE }
                 .thenBy { it.result.releaseTitle.lowercase() }
         )
+    }
+
+    /** Require the requested title as a whole-token phrase; prevents short titles matching longer words. */
+    private fun matchesRequestedTitle(releaseTitle: String, expectedTitle: String?): Boolean {
+        if (expectedTitle.isNullOrBlank()) return true
+        fun tokens(value: String) = value.lowercase()
+            .split(Regex("[^a-z0-9]+"))
+            .filter { it.isNotBlank() }
+        val wanted = tokens(expectedTitle)
+        val actual = tokens(releaseTitle)
+        if (wanted.isEmpty() || actual.size < wanted.size) return false
+        return actual.windowed(wanted.size).any { it == wanted }
     }
 
     /** Same infohashes collapse to one row; title/size fallback is conservative. */
