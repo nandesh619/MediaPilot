@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.security.MessageDigest
 
@@ -20,13 +22,13 @@ data class SafMoveResult(
 )
 
 /**
- * Copies a completed media file into a user-selected SAF tree, verifies its
- * SHA-256 digest, and only then removes the source. Existing files are never
- * overwritten. Caller must stop/release the torrent handle before calling.
+ * Imports a completed torrent file into a user-selected SAF tree.
+ * Caller must verify torrent completion and stop/release its handle first.
+ * The source is deleted only after destination SHA-256 verification and finalization.
  */
 class SafMediaFileMover(private val resolver: ContentResolver) {
     suspend fun moveVerified(
-        sourceUri: Uri,
+        sourceFile: File,
         destinationTreeUri: Uri,
         relativePath: String
     ): SafMoveResult = withContext(Dispatchers.IO) {
@@ -34,11 +36,8 @@ class SafMediaFileMover(private val resolver: ContentResolver) {
         if (segments.isEmpty() || segments.any { it == "." || it == ".." || it.contains('\\') }) {
             return@withContext SafMoveResult(SafMoveStatus.COPY_FAILED, detail = "Destination path is invalid.")
         }
-
-        val source = DocumentFile.fromSingleUri(resolver, sourceUri)
-            ?: return@withContext SafMoveResult(SafMoveStatus.SOURCE_MISSING, detail = "Source file is unavailable.")
-        if (!source.exists() || !source.isFile) {
-            return@withContext SafMoveResult(SafMoveStatus.SOURCE_MISSING, detail = "Source is missing or is not a file.")
+        if (!sourceFile.exists() || !sourceFile.isFile || !sourceFile.canRead()) {
+            return@withContext SafMoveResult(SafMoveStatus.SOURCE_MISSING, detail = "Source is missing or unreadable.")
         }
 
         val root = DocumentFile.fromTreeUri(resolver, destinationTreeUri)
@@ -67,7 +66,6 @@ class SafMediaFileMover(private val resolver: ContentResolver) {
                 SafMoveStatus.DESTINATION_EXISTS, detail = "Destination already contains '$fileName'; nothing was overwritten."
             )
         }
-
         val tempName = ".$fileName.mediapilot-part"
         if (parent.findFile(tempName) != null) {
             return@withContext SafMoveResult(
@@ -80,14 +78,14 @@ class SafMediaFileMover(private val resolver: ContentResolver) {
         val sourceDigest: ByteArray
         val copiedDigest: ByteArray
         try {
-            sourceDigest = digest(sourceUri)
-            resolver.openInputStream(sourceUri)?.use { input ->
+            sourceDigest = digestFile(sourceFile)
+            FileInputStream(sourceFile).use { input ->
                 resolver.openOutputStream(temp.uri, "w")?.use { output ->
                     input.copyTo(output, 64 * 1024)
                     output.flush()
                 } ?: throw FileNotFoundException("Cannot open destination for writing.")
-            } ?: throw FileNotFoundException("Cannot open source file.")
-            copiedDigest = digest(temp.uri)
+            }
+            copiedDigest = digestUri(temp.uri)
         } catch (error: Exception) {
             temp.delete()
             return@withContext SafMoveResult(
@@ -115,7 +113,7 @@ class SafMediaFileMover(private val resolver: ContentResolver) {
                 detail = "Final destination could not be confirmed; source was retained."
             )
         }
-        if (!source.delete()) {
+        if (!sourceFile.delete()) {
             return@withContext SafMoveResult(
                 SafMoveStatus.SOURCE_DELETE_FAILED, destinationUri = finalFile.uri,
                 detail = "Destination is verified, but source deletion failed. Review the duplicate source."
@@ -124,7 +122,20 @@ class SafMediaFileMover(private val resolver: ContentResolver) {
         SafMoveResult(SafMoveStatus.MOVED, finalFile.uri, "Destination verified and source removed.")
     }
 
-    private fun digest(uri: Uri): ByteArray {
+    private fun digestFile(file: File): ByteArray {
+        val md = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                md.update(buffer, 0, count)
+            }
+        }
+        return md.digest()
+    }
+
+    private fun digestUri(uri: Uri): ByteArray {
         val md = MessageDigest.getInstance("SHA-256")
         resolver.openInputStream(uri)?.use { input ->
             val buffer = ByteArray(64 * 1024)
@@ -133,7 +144,7 @@ class SafMediaFileMover(private val resolver: ContentResolver) {
                 if (count < 0) break
                 md.update(buffer, 0, count)
             }
-        } ?: throw FileNotFoundException("Cannot read $uri")
+        } ?: throw FileNotFoundException("Cannot read destination copy.")
         return md.digest()
     }
 
