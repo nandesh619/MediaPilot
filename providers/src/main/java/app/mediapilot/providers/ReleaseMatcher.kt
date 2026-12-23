@@ -59,10 +59,12 @@ object ReleaseMatcher {
                 languageReason = language.reason
             )
         }.sortedWith(
-            compareByDescending<RankedRelease> { it.languageVerified }
-                .thenByDescending { it.languageScore }
-                .thenByDescending { it.result.seeders ?: 0 }
+            // Swarm health leads after hard resolution, episode and language eligibility filters.
+            // Audio preference must not push a 2-seeder release above a healthy 100-seeder release.
+            compareByDescending<RankedRelease> { it.result.seeders ?: 0 }
                 .thenByDescending { swarmRatio(it.result.seeders, it.result.leechers) }
+                .thenByDescending { it.languageVerified }
+                .thenByDescending { it.languageScore }
                 .thenByDescending { it.qualityTier }
                 .thenBy { it.result.sizeBytes ?: Long.MAX_VALUE }
                 .thenBy { it.result.releaseTitle.lowercase() }
