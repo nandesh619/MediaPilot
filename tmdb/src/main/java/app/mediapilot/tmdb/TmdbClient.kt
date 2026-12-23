@@ -16,7 +16,8 @@ data class TmdbTitle(
     val year: String?,
     val overview: String,
     val posterPath: String?,
-    val voteAverage: Double
+    val voteAverage: Double,
+    val originalLanguage: String? = null
 ) {
     val posterUrl: String?
         get() = posterPath?.let { "https://image.tmdb.org/t/p/w500$it" }
@@ -82,7 +83,8 @@ class TmdbClient {
                                 year = date.take(4).takeIf { it.length == 4 },
                                 overview = item.optString("overview"),
                                 posterPath = item.optString("poster_path").takeIf { it.isNotBlank() && it != "null" },
-                                voteAverage = item.optDouble("vote_average", 0.0)
+                                voteAverage = item.optDouble("vote_average", 0.0),
+                                originalLanguage = item.optString("original_language").takeIf { it.isNotBlank() && it != "null" }
                             )
                         )
                     }

@@ -1,14 +1,11 @@
 package app.mediapilot.providers
 
-/**
- * User-selected constraints stay deliberately small: resolution and audio language.
- * TV season/episode are supplied by the title screen when the user selects an episode.
- */
 data class ReleaseMatchPreferences(
     val resolution: String,
     val audioLanguage: String,
     val season: Int? = null,
     val episode: Int? = null,
+    val originalLanguage: String? = null,
 ) {
     init {
         require(resolution.isNotBlank())
@@ -22,45 +19,49 @@ data class RankedRelease(
     val result: ProviderResult,
     val metadata: ReleaseMetadata,
     val qualityTier: Int,
+    val languageScore: Int = 0,
+    val languageVerified: Boolean = false,
+    val languageReason: String = "Audio language not tagged",
 )
 
 object ReleaseMatcher {
     private val sourceQuality = mapOf(
-        "BluRay" to 5,
-        "WEB-DL" to 4,
-        "WEBRip" to 3,
-        "HDTV" to 2,
-        "DVDRip" to 1,
+        "BluRay" to 5, "WEB-DL" to 4, "WEBRip" to 3, "HDTV" to 2, "DVDRip" to 1
     )
 
     /**
-     * Unknown resolution/language/episode metadata is not guessed. Releases must meet
-     * the selected constraints, have a known non-zero swarm, and avoid poor-source flags.
-     * Ranking favours healthy swarms, then source quality, then the smallest known file.
+     * Resolution and episode are hard filters. Known audio tags are checked against
+     * title-aware priorities; missing tags remain visible for manual choice only.
      */
-    fun rank(
-        results: List<ProviderResult>,
-        preferences: ReleaseMatchPreferences,
-    ): List<RankedRelease> {
-        val language = preferences.audioLanguage.trim()
+    fun rank(results: List<ProviderResult>, preferences: ReleaseMatchPreferences): List<RankedRelease> {
         return deduplicate(results).mapNotNull { result ->
             val metadata = ReleaseParser.parse(result.releaseTitle)
             if (!metadata.resolution.equals(preferences.resolution.trim(), ignoreCase = true)) return@mapNotNull null
-            if (metadata.audioLanguages.none { it.equals(language, ignoreCase = true) }) return@mapNotNull null
             if (preferences.season != null && metadata.season != preferences.season) return@mapNotNull null
             if (preferences.episode != null && metadata.episode != preferences.episode) return@mapNotNull null
             if (ReleaseParser.isDisallowedQuality(metadata)) return@mapNotNull null
-
             val seeders = result.seeders ?: return@mapNotNull null
             if (seeders < 1) return@mapNotNull null
+
+            val language = ReleaseLanguagePolicy.score(
+                metadata.audioLanguages,
+                preferences.originalLanguage,
+                preferences.audioLanguage
+            )
+            if (language.verified && language.value < 0) return@mapNotNull null
 
             RankedRelease(
                 result = result,
                 metadata = metadata,
                 qualityTier = sourceQuality[metadata.source] ?: 0,
+                languageScore = language.value,
+                languageVerified = language.verified,
+                languageReason = language.reason
             )
         }.sortedWith(
-            compareByDescending<RankedRelease> { it.result.seeders ?: 0 }
+            compareByDescending<RankedRelease> { it.languageVerified }
+                .thenByDescending { it.languageScore }
+                .thenByDescending { it.result.seeders ?: 0 }
                 .thenByDescending { swarmRatio(it.result.seeders, it.result.leechers) }
                 .thenByDescending { it.qualityTier }
                 .thenBy { it.result.sizeBytes ?: Long.MAX_VALUE }
@@ -68,11 +69,7 @@ object ReleaseMatcher {
         )
     }
 
-
-    /**
-     * Collapse the same payload returned by multiple indexers. Prefer the copy with
-     * the healthiest swarm; fall back to normalized release title + known size.
-     */
+    /** Same infohashes collapse to one row; title/size fallback is conservative. */
     fun deduplicate(results: List<ProviderResult>): List<ProviderResult> {
         fun key(result: ProviderResult): String {
             val hash = result.infoHash?.lowercase()
@@ -86,10 +83,8 @@ object ReleaseMatcher {
             return "title:$normalizedTitle:size:" + (result.sizeBytes?.toString() ?: "unknown")
         }
         return results.groupBy(::key).values.map { copies ->
-            copies.maxWithOrNull(
-                compareBy<ProviderResult> { it.seeders ?: -1 }
-                    .thenBy { swarmRatio(it.seeders, it.leechers) }
-            )!!
+            copies.maxWithOrNull(compareBy<ProviderResult> { it.seeders ?: -1 }
+                .thenBy { swarmRatio(it.seeders, it.leechers) })!!
         }
     }
 
@@ -99,8 +94,7 @@ object ReleaseMatcher {
         return seed / (leech + 1.0)
     }
 
-    fun bestOrNull(
-        results: List<ProviderResult>,
-        preferences: ReleaseMatchPreferences,
-    ): RankedRelease? = rank(results, preferences).firstOrNull()
+    /** Auto-grab is stricter than the manual list: audio tags must be verified. */
+    fun bestOrNull(results: List<ProviderResult>, preferences: ReleaseMatchPreferences): RankedRelease? =
+        rank(results, preferences).firstOrNull { it.languageVerified }
 }
