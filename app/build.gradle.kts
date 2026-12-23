@@ -38,7 +38,6 @@ android {
     }
     buildTypes {
         getByName("debug") {
-            // A persistent CI key enables in-place APK upgrades.
             if (hasCiSigning) signingConfig = signingConfigs.getByName("ciStable")
         }
     }
@@ -56,6 +55,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":tmdb"))
     implementation(project(":providers"))
+    implementation(project(":indexer"))
     implementation(project(":torrent"))
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("io.ktor:ktor-server-core-jvm:2.3.12")
