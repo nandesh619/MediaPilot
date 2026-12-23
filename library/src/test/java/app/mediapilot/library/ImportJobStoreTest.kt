@@ -46,7 +46,9 @@ class ImportJobStoreTest {
 
     @Test
     fun transitionUsesExpectedStateAndRejectsStaleUpdate() {
-        val store = newStore("mediapilot_import_jobs.db")
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase("mediapilot_import_jobs.db")
+        val store = ImportJobStore(context)
         try {
             val job = sampleJob()
             store.enqueue(job)
