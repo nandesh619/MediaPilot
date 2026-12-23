@@ -75,7 +75,6 @@ class MediaPilotTorrentEngine(
         override fun types(): IntArray = intArrayOf(
             AlertType.SAVE_RESUME_DATA.swig(),
             AlertType.SAVE_RESUME_DATA_FAILED.swig(),
-            AlertType.SAVE_RESUME_DATA_FAILED.swig(),
             AlertType.METADATA_RECEIVED.swig(),
             AlertType.TRACKER_ERROR.swig(),
             AlertType.TRACKER_WARNING.swig(),
