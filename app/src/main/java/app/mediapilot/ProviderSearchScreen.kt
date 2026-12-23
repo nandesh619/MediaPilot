@@ -45,7 +45,7 @@ fun ProviderSearchScreen(
     val ranked = remember(results.toList(), selectedResolution, selectedLanguage) {
         ReleaseMatcher.rank(
             results.toList(),
-            ReleaseMatchPreferences(selectedResolution, selectedLanguage)
+            ReleaseMatchPreferences(\n                selectedResolution,\n                selectedLanguage,\n                season = seasonText.toIntOrNull(),\n                episode = episodeText.toIntOrNull()\n            )
         )
     }
 
