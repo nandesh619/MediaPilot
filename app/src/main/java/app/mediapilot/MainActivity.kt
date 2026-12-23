@@ -52,6 +52,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.Typography
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -73,6 +76,27 @@ import kotlinx.coroutines.launch
 
 private enum class MediaType { MOVIE, TV }
 
+private val MediaPilotFont = FontFamily(Font(app.mediapilot.R.font.instrument_sans))
+private val MediaPilotTypography = Typography().run {
+    copy(
+        displayLarge = displayLarge.copy(fontFamily = MediaPilotFont),
+        displayMedium = displayMedium.copy(fontFamily = MediaPilotFont),
+        displaySmall = displaySmall.copy(fontFamily = MediaPilotFont),
+        headlineLarge = headlineLarge.copy(fontFamily = MediaPilotFont),
+        headlineMedium = headlineMedium.copy(fontFamily = MediaPilotFont),
+        headlineSmall = headlineSmall.copy(fontFamily = MediaPilotFont),
+        titleLarge = titleLarge.copy(fontFamily = MediaPilotFont),
+        titleMedium = titleMedium.copy(fontFamily = MediaPilotFont),
+        titleSmall = titleSmall.copy(fontFamily = MediaPilotFont),
+        bodyLarge = bodyLarge.copy(fontFamily = MediaPilotFont),
+        bodyMedium = bodyMedium.copy(fontFamily = MediaPilotFont),
+        bodySmall = bodySmall.copy(fontFamily = MediaPilotFont),
+        labelLarge = labelLarge.copy(fontFamily = MediaPilotFont),
+        labelMedium = labelMedium.copy(fontFamily = MediaPilotFont),
+        labelSmall = labelSmall.copy(fontFamily = MediaPilotFont)
+    )
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -88,6 +112,7 @@ class MainActivity : ComponentActivity() {
             }
         setContent {
             MaterialTheme(
+                typography = MediaPilotTypography,
                 colorScheme = darkColorScheme(
                     primary = Color(0xFFC8F29B), onPrimary = Color(0xFF17243A),
                     secondary = Color(0xFF35C5DE), tertiary = Color(0xFFD6BDE8),
