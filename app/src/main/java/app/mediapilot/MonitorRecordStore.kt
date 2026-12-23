@@ -30,6 +30,12 @@ internal object MonitorRecordStore {
         prefs.edit().putString(MonitoringWorker.KEY_RECORDS, rows.toString()).commit()
     }
 
+    fun isClaimed(context: Context, id: String): Boolean = synchronized(lock) {
+        val (_, rows) = records(context)
+        (0 until rows.length()).map { rows.optJSONObject(it) }
+            .firstOrNull { it?.optString("id") == id }?.optString("state") == "download_queued"
+    }
+
     fun finishGrab(context: Context, id: String, success: Boolean, message: String) {
         synchronized(lock) {
             val (prefs, rows) = records(context)
@@ -71,7 +77,7 @@ internal object MonitorRecordStore {
                     .replace(Regex("[^a-z0-9]+"), " ").trim()
                 val sameYear = year == null || row.optInt("year") == year
                 if (rowTitle == normalizedTitle && row.optString("type") == type && sameYear &&
-                    row.optString("state") !in setOf("download_started", "download_queued")
+                    row.optString("state") != "download_started"
                 ) {
                     row.put("state", "download_started")
                         .put("monitored", false)
