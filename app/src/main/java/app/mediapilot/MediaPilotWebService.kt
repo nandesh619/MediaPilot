@@ -120,7 +120,13 @@ class MediaPilotWebService : Service() {
                                         .put("error", event.status.lastError ?: JSONObject.NULL))
                                 }
                             }
-                            val preferences = ReleaseMatchPreferences(resolution, language, originalLanguage = originalLanguage)
+                            val preferences = ReleaseMatchPreferences(
+                                    resolution, language,
+                                    originalLanguage = originalLanguage,
+                                    expectedTitle = title,
+                                    year = year,
+                                    mediaType = mediaType
+                                )
                             val ranked = ReleaseMatcher.rank(found, preferences)
                             val rows = JSONArray()
                             ranked.forEachIndexed { index, match ->
@@ -202,6 +208,9 @@ class MediaPilotWebService : Service() {
                                     return@post
                                 }
                             engine.addMagnet(best.result.magnetUri!!, File(filesDir, "downloads"))
+                            MonitorRecordStore.markManualGrab(
+                                this@MediaPilotWebService, title, type, year, best.result.releaseTitle
+                            )
                             call.respondText(
                                 JSONObject().put("status", "added")
                                     .put("title", best.result.releaseTitle)
