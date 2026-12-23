@@ -1,0 +1,139 @@
+package app.mediapilot
+
+import android.content.Context
+import android.content.Intent
+import android.util.Xml
+import androidx.core.content.ContextCompat
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.Constraints
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import app.mediapilot.indexer.IndexerCategory
+import app.mediapilot.indexer.IndexerCatalog
+import app.mediapilot.providers.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import org.json.JSONArray
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import org.xmlpull.v1.XmlPullParser
+
+/**
+ * RSS is a fast discovery trigger. A feed item never bypasses MediaPilot's normal
+ * provider search, verified-language rules or release matcher. Scheduled searches
+ * remain the fallback for older releases and feeds without a matching item.
+ */
+class RssMonitorWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val prefs = applicationContext.getSharedPreferences(MonitoringWorker.PREFS, Context.MODE_PRIVATE)
+        val records = JSONArray(prefs.getString(MonitoringWorker.KEY_RECORDS, "[]"))
+        val monitored = (0 until records.length()).mapNotNull { records.optJSONObject(it) }
+            .filter { it.optBoolean("monitored", true) && it.optString("state") !in setOf("download_started", "download_queued") }
+        if (monitored.isEmpty()) return Result.success()
+        return try {
+            val feedTitles = fetchFeedTitles(EZTV_RSS_URL)
+            if (feedTitles.isEmpty()) return Result.retry()
+            val candidates = monitored.filter { record ->
+                record.optString("type") == "tv" &&
+                    feedTitles.any { titleMatches(record.optString("title"), it) }
+            }
+            for (record in candidates) {
+                if (isStopped) return Result.retry()
+                val category = IndexerCategory.fromApi(record.optString("category")) ?: continue
+                val providers = IndexerCatalog.builtIn().providersFor(category)
+                    .filter { MediaType.TV in it.supportedMedia }
+                val found = mutableListOf<ProviderResult>()
+                ProviderSearchCoordinator(providers).search(
+                    MediaQuery(record.optString("title"), record.optInt("year").takeIf { it > 0 }, MediaType.TV)
+                ).collect { event -> if (event is ProviderSearchEvent.Results) found.addAll(event.results) }
+                val ranked = ReleaseMatcher.rank(found, ReleaseMatchPreferences(
+                    record.optString("resolution"), record.optString("language"),
+                    originalLanguage = record.optString("original_language").takeIf { it.isNotBlank() }
+                ))
+                val best = ranked.firstOrNull { it.languageVerified && !it.result.magnetUri.isNullOrBlank() } ?: continue
+                ContextCompat.startForegroundService(
+                    applicationContext, Intent(applicationContext, MediaPilotTorrentService::class.java)
+                )
+                var engine = MediaPilotTorrentService.engine
+                repeat(20) { if (engine == null) { delay(500); engine = MediaPilotTorrentService.engine } }
+                engine?.addMagnet(best.result.magnetUri!!, File(applicationContext.filesDir, "downloads"))
+                record.put("state", "download_started")
+                    .put("last_message", "RSS match: " + best.result.releaseTitle)
+                    .put("last_checked_at", System.currentTimeMillis())
+            }
+            prefs.edit().putString(MonitoringWorker.KEY_RECORDS, records.toString())
+                .putLong(PREF_LAST_SUCCESS, System.currentTimeMillis()).apply()
+            Result.success()
+        } catch (_: Exception) {
+            prefs.edit().putLong(PREF_LAST_ERROR, System.currentTimeMillis()).apply()
+            Result.retry()
+        }
+    }
+
+    private fun fetchFeedTitles(feedUrl: String): List<String> {
+        val connection = (URL(feedUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 12000
+            readTimeout = 15000
+            setRequestProperty("User-Agent", "MediaPilot/0.4 RSS")
+            setRequestProperty("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml")
+        }
+        try {
+            if (connection.responseCode !in 200..299) error("RSS HTTP ${connection.responseCode}")
+            val parser = Xml.newPullParser()
+            parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
+            parser.setInput(connection.inputStream, "UTF-8")
+            val titles = mutableListOf<String>()
+            var inItem = false
+            var itemTitle: String? = null
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> when (parser.name.lowercase(Locale.ROOT)) {
+                        "item", "entry" -> { inItem = true; itemTitle = null }
+                        "title" -> if (inItem) itemTitle = parser.nextText().trim()
+                    }
+                    XmlPullParser.END_TAG -> if (parser.name.equals("item", true) || parser.name.equals("entry", true)) {
+                        itemTitle?.takeIf { it.isNotBlank() }?.let(titles::add)
+                        inItem = false
+                    }
+                }
+                event = parser.next()
+            }
+            return titles
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun titleMatches(title: String, release: String): Boolean {
+        val normalized = normalize(title)
+        val candidate = normalize(release)
+        return normalized.isNotBlank() && candidate.contains(normalized)
+    }
+
+    private fun normalize(value: String): String =
+        value.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), " ").trim()
+
+    companion object {
+        private const val WORK_NAME = "mediapilot-rss-monitor"
+        private const val EZTV_RSS_URL = "https://eztvx.to/ezrss.xml"
+        const val PREF_LAST_SUCCESS = "rss_last_success"
+        const val PREF_LAST_ERROR = "rss_last_error"
+
+        fun ensureScheduled(context: Context) {
+            val request = PeriodicWorkRequestBuilder<RssMonitorWorker>(15, TimeUnit.MINUTES)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request
+            )
+        }
+    }
+}
