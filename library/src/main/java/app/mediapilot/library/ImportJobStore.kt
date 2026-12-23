@@ -87,7 +87,6 @@ class ImportJobStore(context: Context) :
             put("updated_at", System.currentTimeMillis())
             put("last_error", lastError)
             if (destinationUri != null) put("destination_uri", destinationUri)
-            if (next == ImportJobState.COPYING) put("attempt_count", "(attempt_count + 1)")
         }
         return writableDatabase.update(
             TABLE, values, "id = ? AND state = ?", arrayOf(id, expected.name)
