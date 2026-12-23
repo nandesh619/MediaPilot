@@ -142,7 +142,6 @@ class MediaPilotTorrentEngine(
                 val persistedEntries = try {
                     queueStore.load()
                 } catch (failure: Exception) {
-                    // Do not leave a half-started session behind when the queue cannot be read.
                     try {
                         session.stop()
                     } finally {
@@ -152,12 +151,8 @@ class MediaPilotTorrentEngine(
                 }
                 persistedEntries.forEach { entry ->
                     try {
-                        // libtorrent parses hex/base32 btih and btmh topics and supplies its
-                        // canonical best hash (including the v2 identity for hybrid magnets).
                         val canonicalId = canonicalTorrentId(entry.magnetUri)
                         if (!entry.id.equals(canonicalId, ignoreCase = true)) {
-                            // Commit the replacement before deleting the old key. A crash between
-                            // these operations now leaves at least one recoverable queue entry.
                             queueStore.upsert(entry.copy(id = canonicalId))
                             queueStore.remove(entry.id)
                         }
@@ -199,6 +194,8 @@ class MediaPilotTorrentEngine(
                         restoreFailures.remove(canonicalId)
                     } catch (failure: Exception) {
                         restoreFailures[entry.id] = failure.message ?: failure.javaClass.simpleName
+                        recordDiagnostic("Queue restore failed · ${entry.id} · " +
+                            (failure.message ?: failure.javaClass.simpleName))
                     }
                 }
             }
@@ -214,21 +211,53 @@ class MediaPilotTorrentEngine(
             check(started) { "Torrent engine is not started" }
             require(magnetUri.startsWith("magnet:?", ignoreCase = true)) { "Invalid magnet URI" }
             val torrentId = canonicalTorrentId(magnetUri)
+
+            // Make addMagnet idempotent. A repeated UI tap or retry must not create
+            // a second native handle or overwrite the user's original save location.
+            val existing = queueStore.load().firstOrNull { it.id.equals(torrentId, true) }
+            if (existing != null) {
+                val alreadyActive = session.torrentHandles.any {
+                    it.isValid && it.infoHash().toHex().equals(torrentId, true)
+                }
+                if (!alreadyActive) {
+                    val directory = File(existing.saveDirectory)
+                    if (!directory.exists() && !directory.mkdirs()) {
+                        error("Unable to restore download directory: $directory")
+                    }
+                    session.download(existing.magnetUri, directory, TorrentFlags.AUTO_MANAGED)
+                }
+                return@withLock
+            }
+
             val torrentDirectory = File(saveDirectory, torrentId)
             if (!torrentDirectory.exists() && !torrentDirectory.mkdirs()) {
                 error("Unable to create download directory: $torrentDirectory")
             }
             require(torrentDirectory.isDirectory) { "Download path is not a directory" }
-            session.download(magnetUri, torrentDirectory, TorrentFlags.AUTO_MANAGED)
-            val actualId = torrentId
-            queueStore.upsert(
-                TorrentQueueEntry(
-                    id = actualId,
-                    magnetUri = magnetUri,
-                    saveDirectory = torrentDirectory.absolutePath,
-                    paused = false
-                )
+
+            val entry = TorrentQueueEntry(
+                id = torrentId,
+                magnetUri = magnetUri,
+                saveDirectory = torrentDirectory.absolutePath,
+                paused = false
             )
+
+            // Commit the durable intent before touching libtorrent. If the process
+            // dies between these operations, start() will reconstruct the handle
+            // from this queue record. If native activation fails, keep the record:
+            // it remains retryable on the next service restart rather than losing
+            // the user's requested download.
+            queueStore.upsert(entry)
+            try {
+                session.download(magnetUri, torrentDirectory, TorrentFlags.AUTO_MANAGED)
+            } catch (failure: Exception) {
+                recordDiagnostic("Torrent activation deferred · $torrentId · " +
+                    (failure.message ?: failure.javaClass.simpleName))
+                throw IllegalStateException(
+                    "Torrent saved in queue but could not start yet; it will retry after service restart",
+                    failure
+                )
+            }
         }
     }
 
@@ -405,8 +434,6 @@ class MediaPilotTorrentEngine(
                     val handles = session.torrentHandles.filter { handle ->
                         handle.isValid && handle.status(TorrentHandle.QUERY_NAME).hasMetadata()
                     }
-                    // Pause the session (not individual torrents) so fast-resume snapshots
-                    // do not persist every torrent as user-paused.
                     session.pause()
                     val latch = CountDownLatch(handles.size)
                     shutdownResumeLatch = latch
@@ -436,8 +463,6 @@ class MediaPilotTorrentEngine(
                 } finally {
                     shutdownResumePending.clear()
                     shutdownResumeLatch = null
-                    // Always attempt to stop the native session and clear the state flag.
-                    // Otherwise the service recovery loop would call start() on a dead session.
                     try {
                         session.stop()
                     } finally {
