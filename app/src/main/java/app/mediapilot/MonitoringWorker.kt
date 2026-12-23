@@ -15,6 +15,7 @@ import app.mediapilot.indexer.IndexerCategory
 import app.mediapilot.indexer.IndexerCatalog
 import app.mediapilot.providers.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
