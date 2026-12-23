@@ -295,6 +295,41 @@ class MediaPilotTorrentEngine(
         }
     }
 
+    /** Pause every unfinished torrent and persist each user's pause choice. */
+    suspend fun pauseAll() = withContext(Dispatchers.IO) {
+        sessionMutex.withLock {
+            check(started) { "Torrent engine is not started" }
+            val entries = queueStore.load().associateBy { it.id.lowercase() }
+            session.torrentHandles.forEach { handle ->
+                if (handle.isValid && !handle.status(TorrentHandle.QUERY_NAME).isFinished()) {
+                    val id = handle.infoHash().toHex()
+                    handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
+                    handle.pause()
+                    entries[id.lowercase()]?.let { queueStore.upsert(it.copy(paused = true)) }
+                }
+            }
+        }
+    }
+
+    /** Resume every user-paused torrent and persist the resumed state. */
+    suspend fun resumeAll() = withContext(Dispatchers.IO) {
+        sessionMutex.withLock {
+            check(started) { "Torrent engine is not started" }
+            val entries = queueStore.load().associateBy { it.id.lowercase() }
+            session.torrentHandles.forEach { handle ->
+                if (handle.isValid && !handle.status(TorrentHandle.QUERY_NAME).isFinished()) {
+                    val id = handle.infoHash().toHex()
+                    val flags = handle.status(TorrentHandle.QUERY_NAME).flags()
+                    if (flags.and_(TorrentFlags.PAUSED).nonZero()) {
+                        handle.setFlags(TorrentFlags.AUTO_MANAGED)
+                        handle.resume()
+                        entries[id.lowercase()]?.let { queueStore.upsert(it.copy(paused = false)) }
+                    }
+                }
+            }
+        }
+    }
+
     /** Ask trackers and DHT for fresh peers without changing the user's pause choice. */
     suspend fun retryConnections(id: String) = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
