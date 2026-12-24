@@ -42,16 +42,23 @@ class MediaPilotResourceOwnershipStore(context: Context) :
         db.execSQL("CREATE INDEX resource_lookup ON resource_ownership(resource_id, resource_type)")
     }
 
-    @Synchronized fun assign(resourceId: String, type: OwnedResourceType, ownerId: String) {
-        require(resourceId.isNotBlank() && ownerId.isNotBlank())
-        val values = ContentValues().apply {
-            put("resource_id", resourceId)
-            put("resource_type", type.name)
-            put("owner_id", ownerId)
-            put("created_at", System.currentTimeMillis())
+    /**
+     * Serializes ownership transitions across store instances in this process.
+     * Callers must hold this lock across the owner check and resource mutation.
+     */
+    fun <T> withResourceLock(block: () -> T): T = synchronized(OWNERSHIP_LOCK) { block() }
+
+    fun assign(resourceId: String, type: OwnedResourceType, ownerId: String) =
+        withResourceLock {
+            require(resourceId.isNotBlank() && ownerId.isNotBlank())
+            val values = ContentValues().apply {
+                put("resource_id", resourceId)
+                put("resource_type", type.name)
+                put("owner_id", ownerId)
+                put("created_at", System.currentTimeMillis())
+            }
+            writableDatabase.insertWithOnConflict("resource_ownership", null, values, SQLiteDatabase.CONFLICT_IGNORE)
         }
-        writableDatabase.insertWithOnConflict("resource_ownership", null, values, SQLiteDatabase.CONFLICT_IGNORE)
-    }
 
     fun ownersOf(resourceId: String, type: OwnedResourceType): Set<String> =
         readableDatabase.query(
@@ -74,16 +81,24 @@ class MediaPilotResourceOwnershipStore(context: Context) :
 
     /** Detach one account. Returns true when that account had an ownership row. */
     fun removeOwner(resourceId: String, type: OwnedResourceType, ownerId: String): Boolean =
-        writableDatabase.delete(
-            "resource_ownership",
-            "resource_id = ? AND resource_type = ? AND owner_id = ?",
-            arrayOf(resourceId, type.name, ownerId)
-        ) > 0
+        withResourceLock {
+            writableDatabase.delete(
+                "resource_ownership",
+                "resource_id = ? AND resource_type = ? AND owner_id = ?",
+                arrayOf(resourceId, type.name, ownerId)
+            ) > 0
+        }
 
     /** Remove all ownership rows, for a Root-level resource deletion. */
     fun remove(resourceId: String, type: OwnedResourceType): Boolean =
-        writableDatabase.delete(
-            "resource_ownership", "resource_id = ? AND resource_type = ?",
-            arrayOf(resourceId, type.name)
-        ) > 0
+        withResourceLock {
+            writableDatabase.delete(
+                "resource_ownership", "resource_id = ? AND resource_type = ?",
+                arrayOf(resourceId, type.name)
+            ) > 0
+        }
+
+    companion object {
+        private val OWNERSHIP_LOCK = Any()
+    }
 }
