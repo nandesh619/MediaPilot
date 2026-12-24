@@ -2,8 +2,10 @@ package app.mediapilot.providers
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import java.net.HttpURLConnection
 import java.net.URL
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -16,11 +18,13 @@ class NativeIndexerHttpClient(
     private val connectTimeoutMillis: Int = 7_000,
     private val readTimeoutMillis: Int = 10_000,
     private val maxRetries: Int = 1,
-    private val sleeper: (Long) -> Unit = Thread::sleep,
+    private val cookieScope: String = "default",
 ) {
     data class Response(val statusCode: Int, val body: String, val headers: Map<String, List<String>>)
 
     private val cookies = ConcurrentHashMap<String, String>()
+
+    private fun cookieKey(host: String): String = "${cookieScope.lowercase()}@${host.lowercase()}"
 
     init {
         require(connectTimeoutMillis in 1_000..60_000)
@@ -47,7 +51,7 @@ class NativeIndexerHttpClient(
     }
 
     suspend fun clearCookies(host: String? = null) {
-        if (host == null) cookies.clear() else cookies.remove(host.lowercase())
+        if (host == null) cookies.clear() else cookies.remove(cookieKey(host))
     }
 
     private suspend fun request(
@@ -69,7 +73,7 @@ class NativeIndexerHttpClient(
                 connection.setRequestProperty("User-Agent", userAgent)
                 connection.setRequestProperty("Accept", "text/html,application/json,application/xml;q=0.9,*/*;q=0.8")
                 connection.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-                cookies[parsed.host.lowercase()]?.let { connection.setRequestProperty("Cookie", it) }
+                cookies[cookieKey(parsed.host)]?.let { connection.setRequestProperty("Cookie", it) }
                 headers.forEach { (key, value) -> connection.setRequestProperty(key, value) }
                 if (payload != null) {
                     connection.doOutput = true
@@ -77,7 +81,7 @@ class NativeIndexerHttpClient(
                 }
                 val code = connection.responseCode
                 connection.headerFields["Set-Cookie"]?.takeIf { it.isNotEmpty() }?.let { values ->
-                    val host = parsed.host.lowercase()
+                    val host = cookieKey(parsed.host)
                     val updated = cookies[host].orEmpty()
                         .split(";").map(String::trim).filter { it.contains("=") }
                         .associate { it.substringBefore("=") to it }
@@ -90,9 +94,14 @@ class NativeIndexerHttpClient(
                 val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                 val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
                 val result = Response(code, body, connection.headerFields.filterKeys { it != null })
-                if (code !in RETRYABLE_CODES || attempt >= maxRetries) return@withContext result
+                if (code !in RETRYABLE_CODES || method != "GET" || attempt >= maxRetries) return@withContext result
                 val retryAfter = connection.getHeaderField("Retry-After")?.toLongOrNull()?.coerceIn(0, 2)
-                sleeper((retryAfter ?: (attempt + 1).toLong()) * 500L)
+                delay((retryAfter ?: (attempt + 1).toLong()) * 500L)
+                attempt++
+            } catch (io: IOException) {
+                connection.disconnect()
+                if (method != "GET" || attempt >= maxRetries) throw io
+                delay((attempt + 1L) * 500L)
                 attempt++
             } finally {
                 connection.disconnect()
