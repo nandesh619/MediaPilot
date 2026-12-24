@@ -30,6 +30,7 @@ import androidx.documentfile.provider.DocumentFile
 import android.net.Uri
 import android.os.StatFs
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.withContext
 import java.io.File
 
 class MediaPilotWebService : Service() {
@@ -712,7 +713,7 @@ class MediaPilotWebService : Service() {
                             when (range) {
                                 app.mediapilot.server.MediaRangeResult.Unsatisfiable -> {
                                     call.response.headers.append(HttpHeaders.ContentRange, "bytes */$length")
-                                    call.respond(HttpStatusCode.RangeNotSatisfiable)
+                                    call.respond(HttpStatusCode(416, "Range Not Satisfiable"))
                                 }
                                 app.mediapilot.server.MediaRangeResult.FullResponse -> {
                                     call.response.headers.append(HttpHeaders.ContentLength, length.toString())
