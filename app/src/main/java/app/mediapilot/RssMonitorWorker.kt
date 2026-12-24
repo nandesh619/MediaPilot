@@ -74,7 +74,7 @@ class RssMonitorWorker(context: Context, params: WorkerParameters) : CoroutineWo
                     val ownership = MediaPilotResourceOwnershipStore(applicationContext)
                     val torrentId = try {
                         ownership.withResourceLock {
-                            if (!MonitorRecordStore.isClaimed(applicationContext, id)) {
+                            if (isStopped || !MonitorRecordStore.isClaimed(applicationContext, id)) {
                                 null
                             } else {
                                 val addedId = readyEngine.addMagnet(
