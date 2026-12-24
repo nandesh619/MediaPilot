@@ -189,6 +189,29 @@ class MediaPilotWebService : Service() {
                             store.close()
                         }
                     }
+                    post("/api/v1/auth/rotate") {
+                        val token = bearerToken(call) ?: run {
+                            respondApiError(call, HttpStatusCode.Unauthorized, "UNAUTHORIZED", "A valid Bearer session is required")
+                            return@post
+                        }
+                        val store = MediaPilotAccountStore(this@MediaPilotWebService)
+                        try {
+                            val rotated = store.rotateSession(token)
+                            if (rotated == null) {
+                                respondApiError(call, HttpStatusCode.Unauthorized, "INVALID_SESSION", "Session is expired, revoked, or disabled")
+                            } else {
+                                val (session, replacementToken) = rotated
+                                call.respondText(
+                                    JSONObject().put("api_version", "v1").put("token", replacementToken)
+                                        .put("token_type", "Bearer").put("expires_at", session.expiresAt)
+                                        .put("account", session.account.toPublicJson()).toString(),
+                                    ContentType.Application.Json
+                                )
+                            }
+                        } finally {
+                            store.close()
+                        }
+                    }
                     get("/api/v1/admin/users") {
                         val session = requireRootSession(call) ?: return@get
                         val store = MediaPilotAccountStore(this@MediaPilotWebService)
