@@ -235,23 +235,7 @@ class MediaPilotTorrentEngine(
             require(magnetUri.startsWith("magnet:?", ignoreCase = true)) { "Invalid magnet URI" }
             val torrentId = canonicalTorrentId(magnetUri)
 
-            // Make addMagnet idempotent. A repeated UI tap or retry must not create
-            // a second native handle or overwrite the user's original save location.
-            val existing = queueStore.load().firstOrNull { it.id.equals(torrentId, true) }
-            if (existing != null) {
-                val alreadyActive = session.torrentHandles.any {
-                    it.isValid && it.infoHash().toHex().equals(torrentId, true)
-                }
-                if (!alreadyActive) {
-                    val directory = File(existing.saveDirectory)
-                    if (!directory.exists() && !directory.mkdirs()) {
-                        error("Unable to restore download directory: $directory")
-                    }
-                    session.download(existing.magnetUri, directory, TorrentFlags.AUTO_MANAGED)
-                }
-                return@withLock torrentId
-            }
-
+            // Registration policy checks both canonical queue identity and active handles.
             TorrentQueueRegistration(
                 canonicalId = ::canonicalTorrentId,
                 load = queueStore::load,
