@@ -16,7 +16,8 @@ import java.net.URL
  */
 class KnabenApiProvider(
     private val apiUrl: String = "https://api.knaben.org/v1",
-    private val connectTimeoutMillis: Int = 7_000,\n    private val httpClient: NativeIndexerHttpClient = NativeIndexerHttpClient(connectTimeoutMillis = connectTimeoutMillis),
+    private val connectTimeoutMillis: Int = 7_000,
+    private val httpClient: NativeIndexerHttpClient = NativeIndexerHttpClient(connectTimeoutMillis = connectTimeoutMillis),
 ) : TorrentProvider {
     override val id = "knaben"
     override val displayName = "Knaben"
@@ -90,4 +91,4 @@ class KnabenApiProvider(
     private fun extractHash(magnet: String): String? =
         Regex("(?i)urn:btih:([a-f0-9]{40})").find(magnet)?.groupValues?.getOrNull(1)
 
-}\n
+}
