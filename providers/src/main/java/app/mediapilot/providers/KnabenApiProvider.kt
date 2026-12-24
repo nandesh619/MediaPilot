@@ -17,7 +17,7 @@ import java.net.URL
 class KnabenApiProvider(
     private val apiUrl: String = "https://api.knaben.org/v1",
     private val connectTimeoutMillis: Int = 7_000,
-    private val httpClient: NativeIndexerHttpClient = NativeIndexerHttpClient(connectTimeoutMillis = connectTimeoutMillis),
+    private val httpClient: NativeIndexerHttpClient = NativeIndexerHttpClient(connectTimeoutMillis = connectTimeoutMillis, cookieScope = "knaben"),
 ) : TorrentProvider {
     override val id = "knaben"
     override val displayName = "Knaben"
