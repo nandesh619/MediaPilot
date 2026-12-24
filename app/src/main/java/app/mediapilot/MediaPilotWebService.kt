@@ -780,9 +780,10 @@ class MediaPilotWebService : Service() {
                                 "limit must be 1..100, offset must be non-negative, and availability must be available, storage_offline or missing")
                             return@get
                         }
+                        val principal = resolvePrincipal(call) ?: return@get
                         val catalog = app.mediapilot.library.LibraryCatalogStore(this@MediaPilotWebService)
                         try {
-                            val all = catalog.list(availability)
+                            val all = catalog.list(availability).filter { canAccessCatalogItem(principal, it.nsfwClassification) }
                             val filtered = if (query.isBlank()) all else all.filter {
                                 it.title.contains(query, ignoreCase = true) ||
                                     it.relativePath.contains(query, ignoreCase = true)
@@ -798,6 +799,7 @@ class MediaPilotWebService : Service() {
                                     .put("year", item.year ?: JSONObject.NULL)
                                     .put("relative_path", item.relativePath)
                                     .put("availability", item.availability.name.lowercase())
+                                    .put("nsfw_classification", item.nsfwClassification.name.lowercase())
                                     .put("updated_at", item.updatedAt))
                             }
                             call.respondText(
@@ -821,10 +823,11 @@ class MediaPilotWebService : Service() {
                             respondApiError(call, HttpStatusCode.BadRequest, "INVALID_LIBRARY_ID", "A library item id is required")
                             return@get
                         }
+                        val principal = resolvePrincipal(call) ?: return@get
                         val catalog = app.mediapilot.library.LibraryCatalogStore(this@MediaPilotWebService)
                         try {
                             val item = catalog.get(id)
-                            if (item == null) {
+                            if (item == null || !canAccessCatalogItem(principal, item.nsfwClassification)) {
                                 respondApiError(call, HttpStatusCode.NotFound, "LIBRARY_ITEM_NOT_FOUND", "Library item does not exist")
                             } else {
                                 call.respondText(
@@ -861,10 +864,11 @@ class MediaPilotWebService : Service() {
                             respondApiError(call, HttpStatusCode.BadRequest, "INVALID_LIBRARY_ID", "A library item id is required")
                             return@get
                         }
+                        val principal = resolvePrincipal(call) ?: return@get
                         val catalog = LibraryCatalogStore(this@MediaPilotWebService)
                         try {
                             val item = catalog.get(id)
-                            if (item == null) {
+                            if (item == null || !canAccessCatalogItem(principal, item.nsfwClassification)) {
                                 respondApiError(call, HttpStatusCode.NotFound, "LIBRARY_ITEM_NOT_FOUND", "Library item does not exist")
                                 return@get
                             }
@@ -1072,6 +1076,17 @@ class MediaPilotWebService : Service() {
                 prefs.getBoolean("enabled_" + provider.id, descriptor?.let { it.isFree && !it.requiresAuthentication } ?: false)
             }
             .map { it.id }.toSet()
+    }
+
+    private fun canAccessCatalogItem(principal: MediaPilotPrincipal, classification: NsfwClassification): Boolean {
+        if (!principal.enabled) return false
+        return when (classification) {
+            NsfwClassification.SAFE -> true
+            NsfwClassification.NSFW -> MediaPilotAccessPolicy.canAccessMedia(principal, isNsfw = true)
+            // Unclassified legacy records are hidden from restricted and non-NSFW users.
+            NsfwClassification.UNKNOWN -> principal.role == MediaPilotRole.ROOT ||
+                (principal.role == MediaPilotRole.NORMAL_USER && principal.nsfwAllowed)
+        }
     }
 
     private fun authorized(supplied: String?): Boolean {
