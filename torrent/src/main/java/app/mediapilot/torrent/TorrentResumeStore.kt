@@ -46,15 +46,23 @@ class TorrentResumeStore(private val directory: File) {
         } else if (destination.isFile && temporary.exists()) {
             check(temporary.delete()) { "Unable to remove stale resume temp file" }
         }
-        return destination.takeIf { it.isFile }?.readBytes()
+        if (!destination.isFile) return null
+        val bytes = destination.readBytes()
+        if (bytes.isNotEmpty()) return bytes
+        // Empty snapshots cannot be valid libtorrent resume data. Remove them
+        // so startup falls back to the magnet instead of repeatedly parsing junk.
+        check(destination.delete()) { "Unable to remove empty resume snapshot" }
+        return null
     }
 
     @Synchronized fun delete(id: String) {
         require(id.matches(Regex("[a-fA-F0-9]+"))) { "Invalid torrent identity" }
         val destination = fileFor(id)
         val temporary = File(directory, destination.name + ".tmp")
-        check(!destination.exists() || destination.delete()) { "Unable to delete resume data" }
+        // Remove the uncommitted temp first. If interrupted, the committed
+        // snapshot remains available and cannot be resurrected from a stale temp.
         check(!temporary.exists() || temporary.delete()) { "Unable to delete temporary resume data" }
+        check(!destination.exists() || destination.delete()) { "Unable to delete resume data" }
     }
 
     internal fun fileFor(id: String) = File(directory, id.lowercase() + ".resume")
