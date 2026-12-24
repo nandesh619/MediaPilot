@@ -120,23 +120,26 @@ class SafMediaFileMover(private val context: Context) : ImportFileMover {
                 }
             }
 
-            val copiedDigest = try { digestUri(temp.uri) } catch (error: Exception) {
-                return@withContext SafMoveResult(SafMoveStatus.VERIFICATION_FAILED, temp.uri, error.message ?: "Temporary copy could not be read.")
+            val workingTemp = temp ?: return@withContext SafMoveResult(
+                SafMoveStatus.FINALIZE_FAILED, detail = "Temporary destination could not be established; source was retained."
+            )
+            val copiedDigest = try { digestUri(workingTemp.uri) } catch (error: Exception) {
+                return@withContext SafMoveResult(SafMoveStatus.VERIFICATION_FAILED, workingTemp.uri, error.message ?: "Temporary copy could not be read.")
             }
             if (!MessageDigest.isEqual(sourceDigest, copiedDigest) || !sourceStillMatches()) {
-                val removed = runCatching { temp.delete() }.getOrDefault(false)
+                val removed = runCatching { workingTemp.delete() }.getOrDefault(false)
                 return@withContext SafMoveResult(
-                    SafMoveStatus.VERIFICATION_FAILED, if (removed) null else temp.uri,
+                    SafMoveStatus.VERIFICATION_FAILED, if (removed) null else workingTemp.uri,
                     "Temporary copy or source verification failed; source was retained."
                 )
             }
             val destinationAppeared = try { parent.findFile(fileName) != null } catch (_: RuntimeException) { true }
-            if (destinationAppeared || !runCatching { temp.renameTo(fileName) }.getOrDefault(false)) {
-                return@withContext SafMoveResult(SafMoveStatus.FINALIZE_FAILED, temp.uri, "Verified temporary copy remains; source was retained.")
+            if (destinationAppeared || !runCatching { workingTemp.renameTo(fileName) }.getOrDefault(false)) {
+                return@withContext SafMoveResult(SafMoveStatus.FINALIZE_FAILED, workingTemp.uri, "Verified temporary copy remains; source was retained.")
             }
             val finalFile = try { parent.findFile(fileName) } catch (_: RuntimeException) { null }
             if (finalFile == null || !finalFile.isFile) return@withContext SafMoveResult(
-                SafMoveStatus.FINALIZE_FAILED, temp.uri, "Final destination could not be confirmed; source was retained."
+                SafMoveStatus.FINALIZE_FAILED, workingTemp.uri, "Final destination could not be confirmed; source was retained."
             )
             val finalDigest = try { digestUri(finalFile.uri) } catch (error: Exception) {
                 return@withContext SafMoveResult(SafMoveStatus.VERIFICATION_FAILED, finalFile.uri, error.message ?: "Final destination could not be re-read.")
