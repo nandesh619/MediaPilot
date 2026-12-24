@@ -39,8 +39,9 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 1) onCreate(db)
-        if (oldVersion < 2) {
+        if (oldVersion < 1) {
+            onCreate(db)
+        } else if (oldVersion < 2) {
             db.execSQL("ALTER TABLE $TABLE ADD COLUMN metadata_json TEXT")
         }
     }
