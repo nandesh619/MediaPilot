@@ -194,9 +194,12 @@ class MediaPilotTorrentEngine(
                                     }.getOrNull()
                             }
                             val resumeInfo = resumeParams?.torrentInfo()
+                            val resumeHash = resumeParams?.let { params ->
+                                runCatching { params.getInfoHashes().getBest().toHex() }.getOrNull()
+                            }
                             val resumeMatchesTorrent = resumeSnapshotMatchesTorrent(
                                 resumeInfoValid = resumeInfo?.isValid == true,
-                                resumeInfoHash = resumeInfo?.takeIf { it.isValid }?.infoHash()?.toHex(),
+                                resumeInfoHash = resumeHash,
                                 canonicalTorrentId = canonicalId
                             )
                             if (resumeMatchesTorrent && resumeFile.isFile) {
