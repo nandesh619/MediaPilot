@@ -259,7 +259,11 @@ class MediaPilotWebService : Service() {
                             call.respond(HttpStatusCode.BadRequest, "Provide q and type=movie or tv")
                             return@get
                         }
-                        proxyTmdb(call, "/search/$type", mapOf("query" to query, "include_adult" to (call.request.queryParameters["include_adult"] == "true").toString()))
+                        val principal = resolvePrincipal(call) ?: return@get
+                        val adultAllowed = principal.role == MediaPilotRole.ROOT ||
+                            (principal.role == MediaPilotRole.NORMAL_USER && principal.nsfwAllowed)
+                        val includeAdult = adultAllowed && call.request.queryParameters["include_adult"] == "true"
+                        proxyTmdb(call, "/search/$type", mapOf("query" to query, "include_adult" to includeAdult.toString()))
                     }
                     get("/api/discover") {
                         if (!requireAuthorization(call)) return@get
@@ -325,7 +329,13 @@ class MediaPilotWebService : Service() {
                         val language = call.request.queryParameters["language"].orEmpty()
                         val originalLanguage = call.request.queryParameters["original_language"]
                         val year = call.request.queryParameters["year"]?.toIntOrNull()
-                        val category = IndexerCategory.fromApi(call.request.queryParameters["category"] ?: type)
+                        val rawCategory = call.request.queryParameters["category"] ?: type
+                        val principal = resolvePrincipal(call) ?: return@get
+                        if (rawCategory.equals("nsfw", ignoreCase = true) && !canAccessCatalogItem(principal, NsfwClassification.NSFW)) {
+                            respondApiError(call, HttpStatusCode.Forbidden, "NSFW_ACCESS_DENIED", "This account is not permitted to search NSFW releases")
+                            return@get
+                        }
+                        val category = IndexerCategory.fromApi(rawCategory)
                         if (title.isBlank() || type !in listOf("movie", "tv") || category == null ||
                             resolution !in listOf("2160p", "1080p", "720p", "576p", "480p") ||
                             language !in listOf("English", "Hindi")) {
@@ -387,7 +397,13 @@ class MediaPilotWebService : Service() {
                             val language = body.optString("language")
                             val originalLanguage = body.optString("original_language").takeIf { it.isNotBlank() }
                             val year = body.optString("year").toIntOrNull()
-                            val category = IndexerCategory.fromApi(body.optString("category").ifBlank { type })
+                            val rawCategory = body.optString("category").ifBlank { type }
+                            val principal = resolvePrincipal(call) ?: return@post
+                            if (rawCategory.equals("nsfw", ignoreCase = true) && !canAccessCatalogItem(principal, NsfwClassification.NSFW)) {
+                                respondApiError(call, HttpStatusCode.Forbidden, "NSFW_ACCESS_DENIED", "This account is not permitted to request NSFW downloads")
+                                return@post
+                            }
+                            val category = IndexerCategory.fromApi(rawCategory)
                             if (title.isBlank() || type !in listOf("movie", "tv") || category == null ||
                                 resolution !in listOf("2160p", "1080p", "720p", "576p", "480p") ||
                                 language !in listOf("English", "Hindi")) {
@@ -857,6 +873,32 @@ class MediaPilotWebService : Service() {
                      * allows seeking without loading the whole media file into memory.
                      * The document URI is resolved from the catalog, never from input.
                      */
+                    patch("/api/v1/library/{id}/classification") {
+                        val root = requireRootSession(call) ?: return@patch
+                        val id = call.parameters["id"].orEmpty()
+                        val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
+                        val classification = runCatching {
+                            NsfwClassification.valueOf(body?.optString("classification")?.uppercase().orEmpty())
+                        }.getOrNull()
+                        if (id.isBlank() || classification == null) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_CLASSIFICATION", "Provide a library id and classification: safe or nsfw")
+                            return@patch
+                        }
+                        val catalog = LibraryCatalogStore(this@MediaPilotWebService)
+                        try {
+                            if (!catalog.updateNsfwClassification(id, classification)) {
+                                respondApiError(call, HttpStatusCode.NotFound, "LIBRARY_ITEM_NOT_FOUND", "Library item does not exist")
+                            } else {
+                                call.respondText(
+                                    JSONObject().put("api_version", "v1").put("id", id)
+                                        .put("classification", classification.name.lowercase()).toString(),
+                                    ContentType.Application.Json
+                                )
+                            }
+                        } finally {
+                            catalog.close()
+                        }
+                    }
                     get("/api/v1/library/{id}/stream") {
                         if (!requireAuthorization(call)) return@get
                         val id = call.parameters["id"].orEmpty()
