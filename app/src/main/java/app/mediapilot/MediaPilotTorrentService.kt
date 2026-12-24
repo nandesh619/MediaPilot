@@ -27,6 +27,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import app.mediapilot.torrent.MediaPilotTorrentEngine
 import app.mediapilot.torrent.TorrentQueueStore
+import app.mediapilot.torrent.EngineRetryBackoff
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -81,7 +82,7 @@ class MediaPilotTorrentService : Service() {
                     (failure.message ?: failure.javaClass.simpleName))
             }
 
-            var retryDelayMs = INITIAL_RETRY_DELAY_MS
+            val retryBackoff = EngineRetryBackoff(INITIAL_RETRY_DELAY_MS, MAX_RETRY_DELAY_MS)
             var lastResumeSaveAt = 0L
             var lastImportRecoveryAt = System.currentTimeMillis()
             var healthySince = 0L
@@ -106,7 +107,7 @@ class MediaPilotTorrentService : Service() {
                         }
                         val now = System.currentTimeMillis()
                         if (now - healthySince >= HEALTHY_RESET_INTERVAL_MS) {
-                            retryDelayMs = INITIAL_RETRY_DELAY_MS
+                            retryBackoff.reset()
                         }
                         if (now - lastResumeSaveAt >= RESUME_SAVE_INTERVAL_MS) {
                             currentEngine.saveResumeData()
@@ -163,8 +164,9 @@ class MediaPilotTorrentService : Service() {
                             updateNotificationText("Torrent recovery shutdown warning: " +
                                 (stopFailure.message ?: stopFailure.javaClass.simpleName))
                         }
-                    delay(retryDelayMs)
-                    retryDelayMs = (retryDelayMs * 2).coerceAtMost(MAX_RETRY_DELAY_MS)
+                    val nextRetryDelay = retryBackoff.nextDelayMillis()
+                    updateNotificationText("Torrent engine retry scheduled in ${nextRetryDelay / 1000}s · $detail")
+                    delay(nextRetryDelay)
                 }
             }
         }
