@@ -331,7 +331,7 @@ class MediaPilotWebService : Service() {
                         val year = call.request.queryParameters["year"]?.toIntOrNull()
                         val rawCategory = call.request.queryParameters["category"] ?: type
                         val principal = resolvePrincipal(call) ?: return@get
-                        if (rawCategory.equals("nsfw", ignoreCase = true) && !canAccessCatalogItem(principal, NsfwClassification.NSFW)) {
+                        if (rawCategory.equals("nsfw", ignoreCase = true) && !MediaPilotCatalogAccessPolicy.canAccess(principal, NsfwClassification.NSFW)) {
                             respondApiError(call, HttpStatusCode.Forbidden, "NSFW_ACCESS_DENIED", "This account is not permitted to search NSFW releases")
                             return@get
                         }
@@ -399,7 +399,7 @@ class MediaPilotWebService : Service() {
                             val year = body.optString("year").toIntOrNull()
                             val rawCategory = body.optString("category").ifBlank { type }
                             val principal = resolvePrincipal(call) ?: return@post
-                            if (rawCategory.equals("nsfw", ignoreCase = true) && !canAccessCatalogItem(principal, NsfwClassification.NSFW)) {
+                            if (rawCategory.equals("nsfw", ignoreCase = true) && !MediaPilotCatalogAccessPolicy.canAccess(principal, NsfwClassification.NSFW)) {
                                 respondApiError(call, HttpStatusCode.Forbidden, "NSFW_ACCESS_DENIED", "This account is not permitted to request NSFW downloads")
                                 return@post
                             }
@@ -799,7 +799,7 @@ class MediaPilotWebService : Service() {
                         val principal = resolvePrincipal(call) ?: return@get
                         val catalog = app.mediapilot.library.LibraryCatalogStore(this@MediaPilotWebService)
                         try {
-                            val all = catalog.list(availability).filter { canAccessCatalogItem(principal, it.nsfwClassification) }
+                            val all = catalog.list(availability).filter { MediaPilotCatalogAccessPolicy.canAccess(principal, it.nsfwClassification) }
                             val filtered = if (query.isBlank()) all else all.filter {
                                 it.title.contains(query, ignoreCase = true) ||
                                     it.relativePath.contains(query, ignoreCase = true)
@@ -843,7 +843,7 @@ class MediaPilotWebService : Service() {
                         val catalog = app.mediapilot.library.LibraryCatalogStore(this@MediaPilotWebService)
                         try {
                             val item = catalog.get(id)
-                            if (item == null || !canAccessCatalogItem(principal, item.nsfwClassification)) {
+                            if (item == null || !MediaPilotCatalogAccessPolicy.canAccess(principal, item.nsfwClassification)) {
                                 respondApiError(call, HttpStatusCode.NotFound, "LIBRARY_ITEM_NOT_FOUND", "Library item does not exist")
                             } else {
                                 call.respondText(
@@ -911,7 +911,7 @@ class MediaPilotWebService : Service() {
                         val catalog = LibraryCatalogStore(this@MediaPilotWebService)
                         try {
                             val item = catalog.get(id)
-                            if (item == null || !canAccessCatalogItem(principal, item.nsfwClassification)) {
+                            if (item == null || !MediaPilotCatalogAccessPolicy.canAccess(principal, item.nsfwClassification)) {
                                 respondApiError(call, HttpStatusCode.NotFound, "LIBRARY_ITEM_NOT_FOUND", "Library item does not exist")
                                 return@get
                             }
@@ -1103,7 +1103,7 @@ class MediaPilotWebService : Service() {
                     if (enforceAdultAccess) {
                         val adult = runCatching { JSONObject(body).optBoolean("adult", false) }.getOrDefault(false)
                         val principal = resolvePrincipal(call)
-                        if (adult && (principal == null || !canAccessCatalogItem(principal, NsfwClassification.NSFW))) {
+                        if (adult && (principal == null || !MediaPilotCatalogAccessPolicy.canAccess(principal, NsfwClassification.NSFW))) {
                             respondApiError(call, HttpStatusCode.NotFound, "MEDIA_NOT_FOUND", "Media item does not exist")
                             return
                         }
@@ -1132,17 +1132,6 @@ class MediaPilotWebService : Service() {
                 prefs.getBoolean("enabled_" + provider.id, descriptor?.let { it.isFree && !it.requiresAuthentication } ?: false)
             }
             .map { it.id }.toSet()
-    }
-
-    private fun canAccessCatalogItem(principal: MediaPilotPrincipal, classification: NsfwClassification): Boolean {
-        if (!principal.enabled) return false
-        return when (classification) {
-            NsfwClassification.SAFE -> true
-            NsfwClassification.NSFW -> MediaPilotAccessPolicy.canAccessMedia(principal, isNsfw = true)
-            // Unclassified legacy records are hidden from restricted and non-NSFW users.
-            NsfwClassification.UNKNOWN -> principal.role == MediaPilotRole.ROOT ||
-                (principal.role == MediaPilotRole.NORMAL_USER && principal.nsfwAllowed)
-        }
     }
 
     private fun authorized(supplied: String?): Boolean {
