@@ -4,6 +4,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 
 enum class OwnedResourceType { DOWNLOAD, WANTED }
 
@@ -43,22 +45,34 @@ class MediaPilotResourceOwnershipStore(context: Context) :
     }
 
     /**
-     * Serializes ownership transitions across store instances in this process.
-     * Callers must hold this lock across the owner check and resource mutation.
+     * Coroutine-aware process-wide lock. It remains held while suspend torrent
+     * operations complete, so a remove cannot race a concurrent add.
      */
-    fun <T> withResourceLock(block: () -> T): T = synchronized(OWNERSHIP_LOCK) { block() }
-
-    fun assign(resourceId: String, type: OwnedResourceType, ownerId: String) =
-        withResourceLock {
-            require(resourceId.isNotBlank() && ownerId.isNotBlank())
-            val values = ContentValues().apply {
-                put("resource_id", resourceId)
-                put("resource_type", type.name)
-                put("owner_id", ownerId)
-                put("created_at", System.currentTimeMillis())
-            }
-            writableDatabase.insertWithOnConflict("resource_ownership", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+    suspend fun <T> withResourceLock(block: suspend () -> T): T {
+        OWNERSHIP_MUTEX.lock()
+        try {
+            return block()
+        } finally {
+            OWNERSHIP_MUTEX.unlock()
         }
+    }
+
+    /** Synchronous compatibility wrapper for callers outside a locked section. */
+    fun assign(resourceId: String, type: OwnedResourceType, ownerId: String) = runBlocking {
+        withResourceLock { assignLocked(resourceId, type, ownerId) }
+    }
+
+    /** Must be called from inside withResourceLock. */
+    fun assignLocked(resourceId: String, type: OwnedResourceType, ownerId: String) {
+        require(resourceId.isNotBlank() && ownerId.isNotBlank())
+        val values = ContentValues().apply {
+            put("resource_id", resourceId)
+            put("resource_type", type.name)
+            put("owner_id", ownerId)
+            put("created_at", System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict("resource_ownership", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+    }
 
     fun ownersOf(resourceId: String, type: OwnedResourceType): Set<String> =
         readableDatabase.query(
@@ -80,25 +94,31 @@ class MediaPilotResourceOwnershipStore(context: Context) :
         isRoot || ownersOf(resourceId, type).contains(userId)
 
     /** Detach one account. Returns true when that account had an ownership row. */
-    fun removeOwner(resourceId: String, type: OwnedResourceType, ownerId: String): Boolean =
-        withResourceLock {
-            writableDatabase.delete(
-                "resource_ownership",
-                "resource_id = ? AND resource_type = ? AND owner_id = ?",
-                arrayOf(resourceId, type.name, ownerId)
-            ) > 0
-        }
+    fun removeOwner(resourceId: String, type: OwnedResourceType, ownerId: String): Boolean = runBlocking {
+        withResourceLock { removeOwnerLocked(resourceId, type, ownerId) }
+    }
+
+    /** Must be called from inside withResourceLock. */
+    fun removeOwnerLocked(resourceId: String, type: OwnedResourceType, ownerId: String): Boolean =
+        writableDatabase.delete(
+            "resource_ownership",
+            "resource_id = ? AND resource_type = ? AND owner_id = ?",
+            arrayOf(resourceId, type.name, ownerId)
+        ) > 0
 
     /** Remove all ownership rows, for a Root-level resource deletion. */
-    fun remove(resourceId: String, type: OwnedResourceType): Boolean =
-        withResourceLock {
-            writableDatabase.delete(
-                "resource_ownership", "resource_id = ? AND resource_type = ?",
-                arrayOf(resourceId, type.name)
-            ) > 0
-        }
+    fun remove(resourceId: String, type: OwnedResourceType): Boolean = runBlocking {
+        withResourceLock { removeLocked(resourceId, type) }
+    }
+
+    /** Must be called from inside withResourceLock. */
+    fun removeLocked(resourceId: String, type: OwnedResourceType): Boolean =
+        writableDatabase.delete(
+            "resource_ownership", "resource_id = ? AND resource_type = ?",
+            arrayOf(resourceId, type.name)
+        ) > 0
 
     companion object {
-        private val OWNERSHIP_LOCK = Any()
+        private val OWNERSHIP_MUTEX = Mutex()
     }
 }
