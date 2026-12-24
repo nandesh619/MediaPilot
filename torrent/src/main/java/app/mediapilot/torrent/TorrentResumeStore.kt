@@ -2,11 +2,15 @@ package app.mediapilot.torrent
 
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.AtomicMoveNotSupportedException
 
 /** Crash-tolerant storage for libtorrent's bencoded fast-resume data. */
 class TorrentResumeStore(private val directory: File) {
-    fun save(id: String, bytes: ByteArray) {
+    @Synchronized fun save(id: String, bytes: ByteArray) {
         require(id.matches(Regex("[a-fA-F0-9]+"))) { "Invalid torrent identity" }
+        require(bytes.isNotEmpty()) { "Resume data cannot be empty" }
         check(directory.exists() || directory.mkdirs()) { "Unable to create resume directory" }
         val destination = fileFor(id)
         val temporary = File(directory, destination.name + ".tmp")
@@ -15,13 +19,25 @@ class TorrentResumeStore(private val directory: File) {
             output.flush()
             output.fd.sync()
         }
-        if (!temporary.renameTo(destination)) {
-            check(destination.delete() || !destination.exists()) { "Unable to replace old resume data" }
-            check(temporary.renameTo(destination)) { "Unable to commit resume data" }
+        try {
+            Files.move(
+                temporary.toPath(),
+                destination.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            // Keep the previous snapshot until the replacement is ready; never
+            // delete the only valid resume file before committing its successor.
+            Files.move(
+                temporary.toPath(),
+                destination.toPath(),
+                StandardCopyOption.REPLACE_EXISTING
+            )
         }
     }
 
-    fun load(id: String): ByteArray? {
+    @Synchronized fun load(id: String): ByteArray? {
         require(id.matches(Regex("[a-fA-F0-9]+"))) { "Invalid torrent identity" }
         val destination = fileFor(id)
         val temporary = File(directory, destination.name + ".tmp")
@@ -33,7 +49,7 @@ class TorrentResumeStore(private val directory: File) {
         return destination.takeIf { it.isFile }?.readBytes()
     }
 
-    fun delete(id: String) {
+    @Synchronized fun delete(id: String) {
         require(id.matches(Regex("[a-fA-F0-9]+"))) { "Invalid torrent identity" }
         val destination = fileFor(id)
         val temporary = File(directory, destination.name + ".tmp")
