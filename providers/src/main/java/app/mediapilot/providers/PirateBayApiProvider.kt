@@ -1,15 +1,12 @@
 package app.mediapilot.providers
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
-import java.net.HttpURLConnection
-import java.net.URL
 
 /** The Pirate Bay public apibay JSON endpoint adapter. */
 class PirateBayApiProvider(
     private val apiHost: String = "https://apibay.org",
     private val connectTimeoutMillis: Int = 7_000,
+    private val httpClient: NativeIndexerHttpClient = NativeIndexerHttpClient(connectTimeoutMillis = connectTimeoutMillis),
 ) : TorrentProvider {
     override val id = "thepiratebay"
     override val displayName = "The Pirate Bay"
@@ -18,20 +15,7 @@ class PirateBayApiProvider(
     override suspend fun search(query: MediaQuery): List<ProviderResult> {
         val text = HtmlTorrentProvider.buildQueryText(query)
         val url = "$apiHost/q.php?q=" + HtmlTorrentProvider.encodeQuery(text)
-        return parse(withContext(Dispatchers.IO) {
-            val connection = URL(url).openConnection() as HttpURLConnection
-            try {
-                connection.connectTimeout = connectTimeoutMillis
-                connection.readTimeout = connectTimeoutMillis
-                connection.setRequestProperty("User-Agent", "MediaPilot/0.5")
-                connection.setRequestProperty("Accept", "application/json")
-                val code = connection.responseCode
-                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                check(code in 200..299) { "The Pirate Bay API returned HTTP $code" }
-                response
-            } finally { connection.disconnect() }
-        })
+        return parse(httpClient.getBody(url))
     }
 
     fun parse(body: String): List<ProviderResult> {
