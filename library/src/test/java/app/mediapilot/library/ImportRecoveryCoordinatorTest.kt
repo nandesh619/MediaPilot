@@ -15,22 +15,21 @@ class ImportRecoveryCoordinatorTest {
     }
 
     @Test
-    fun interruptedCopyMustBeReviewedRatherThanAutomaticallyRetried() {
+    fun interruptedImportStatesRetryThroughDigestReconciliation() {
         assertEquals(
-            ImportJobState.NEEDS_REVIEW,
+            ImportJobState.RETRY_PENDING,
             ImportJobStateMachine.recoveryStateAfterProcessDeath(ImportJobState.COPYING)
         )
         assertEquals(
-            ImportJobState.NEEDS_REVIEW,
+            ImportJobState.RETRY_PENDING,
             ImportJobStateMachine.recoveryStateAfterProcessDeath(ImportJobState.VERIFYING)
         )
         assertEquals(
-            ImportJobState.NEEDS_REVIEW,
+            ImportJobState.RETRY_PENDING,
             ImportJobStateMachine.recoveryStateAfterProcessDeath(ImportJobState.FINALIZING)
         )
-        assertFalse(
-            ImportJobStateMachine.canTransition(ImportJobState.NEEDS_REVIEW, ImportJobState.COPYING)
-        )
+        assertTrue(ImportJobStateMachine.canTransition(ImportJobState.FINALIZING, ImportJobState.RETRY_PENDING))
+        assertFalse(ImportJobStateMachine.canTransition(ImportJobState.NEEDS_REVIEW, ImportJobState.COPYING))
     }
 
     @Test
