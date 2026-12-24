@@ -41,6 +41,8 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import java.io.File
 
+private data class TmdbMediaMetadata(val adult: Boolean, val canonicalTitle: String, val year: Int?)
+
 class MediaPilotWebService : Service() {
     private var server: ApplicationEngine? = null
 
@@ -281,7 +283,7 @@ class MediaPilotWebService : Service() {
                         )
                         val genres = call.request.queryParameters["with_genres"]?.takeIf { it.matches(Regex("[0-9,]+")) }
                         if (genres != null) params["with_genres"] = genres
-                        val year = call.request.queryParameters["year"]?.toIntOrNull()
+                        var year = call.request.queryParameters["year"]?.toIntOrNull()
                         if (year != null && year in 1900..2100) {
                             params[if (type == "movie") "primary_release_year" else "first_air_date_year"] = year.toString()
                         }
@@ -324,7 +326,7 @@ class MediaPilotWebService : Service() {
                     }
                     get("/api/releases") {
                         if (!requireAuthorization(call)) return@get
-                        val title = call.request.queryParameters["title"].orEmpty().trim()
+                        var title = call.request.queryParameters["title"].orEmpty().trim()
                         val type = call.request.queryParameters["type"].orEmpty()
                         val resolution = call.request.queryParameters["resolution"].orEmpty()
                         val language = call.request.queryParameters["language"].orEmpty()
@@ -338,15 +340,17 @@ class MediaPilotWebService : Service() {
                         }
                         if (principal.role != MediaPilotRole.ROOT) {
                             val tmdbId = call.request.queryParameters["tmdb_id"]?.toIntOrNull() ?: 0
-                            val adult = lookupTmdbAdultFlag(type, tmdbId)
-                            if (adult == null) {
-                                respondApiError(call, HttpStatusCode.BadRequest, "TMDB_VERIFICATION_REQUIRED", "A valid TMDB id is required and its adult status must be verifiable before release search")
+                            val metadata = lookupTmdbMetadata(type, tmdbId)
+                            if (metadata == null) {
+                                respondApiError(call, HttpStatusCode.BadRequest, "TMDB_VERIFICATION_REQUIRED", "A valid TMDB id is required and its metadata must be verifiable before release search")
                                 return@get
                             }
-                            if (adult && !MediaPilotCatalogAccessPolicy.canAccess(principal, NsfwClassification.NSFW)) {
+                            if (metadata.adult && !MediaPilotCatalogAccessPolicy.canAccess(principal, NsfwClassification.NSFW)) {
                                 respondApiError(call, HttpStatusCode.Forbidden, "NSFW_ACCESS_DENIED", "This account is not permitted to search releases for this title")
                                 return@get
                             }
+                            title = metadata.canonicalTitle
+                            if (metadata.year != null) year = metadata.year
                         }
                         val category = IndexerCategory.fromApi(rawCategory)
                         if (title.isBlank() || type !in listOf("movie", "tv") || category == null ||
@@ -424,15 +428,16 @@ class MediaPilotWebService : Service() {
                                     respondApiError(call, HttpStatusCode.BadRequest, "TMDB_ID_REQUIRED", "A valid TMDB id is required for user download requests")
                                     return@post
                                 }
-                                val adult = lookupTmdbAdultFlag(type, tmdbId)
-                                if (adult == null) {
+                                val metadata = lookupTmdbMetadata(type, tmdbId)
+                                if (metadata == null) {
                                     respondApiError(call, HttpStatusCode.BadGateway, "TMDB_METADATA_UNAVAILABLE", "Could not verify media classification; request denied")
                                     return@post
                                 }
-                                if (adult && !MediaPilotCatalogAccessPolicy.canAccess(principal, NsfwClassification.NSFW)) {
+                                if (metadata.adult && !MediaPilotCatalogAccessPolicy.canAccess(principal, NsfwClassification.NSFW)) {
                                     respondApiError(call, HttpStatusCode.Forbidden, "NSFW_ACCESS_DENIED", "This account is not permitted to request this title")
                                     return@post
                                 }
+                                title = metadata.canonicalTitle
                             }
                             val category = IndexerCategory.fromApi(rawCategory)
                             if (title.isBlank() || type !in listOf("movie", "tv") || category == null ||
@@ -1115,8 +1120,8 @@ class MediaPilotWebService : Service() {
         return false
     }
 
-    /** Returns null when TMDB cannot authoritatively classify the requested record. */
-    private fun lookupTmdbAdultFlag(type: String, tmdbId: Int): Boolean? {
+    /** Returns null unless TMDB supplies an authoritative adult flag and canonical title. */
+    private fun lookupTmdbMetadata(type: String, tmdbId: Int): TmdbMediaMetadata? {
         if (type !in listOf("movie", "tv") || tmdbId <= 0) return null
         val apiKey = getSharedPreferences("mediapilot", MODE_PRIVATE).getString("tmdb_api_key", "").orEmpty()
         if (apiKey.isBlank()) return null
@@ -1132,7 +1137,15 @@ class MediaPilotWebService : Service() {
             if (connection.responseCode !in 200..299) return null
             val body = connection.inputStream.bufferedReader().use { it.readText() }
             val json = JSONObject(body)
-            if (!json.has("adult")) null else json.optBoolean("adult")
+            if (!json.has("adult")) return null
+            val canonicalTitle = if (type == "movie") {
+                json.optString("title").ifBlank { json.optString("original_title") }
+            } else {
+                json.optString("name").ifBlank { json.optString("original_name") }
+            }
+            if (canonicalTitle.isBlank()) return null
+            val date = if (type == "movie") json.optString("release_date") else json.optString("first_air_date")
+            TmdbMediaMetadata(json.optBoolean("adult"), canonicalTitle, date.take(4).toIntOrNull())
         } catch (_: Exception) {
             null
         } finally {
