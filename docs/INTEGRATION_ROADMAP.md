@@ -29,7 +29,7 @@ This document tracks the open feature work before integration. It is deliberatel
 
 Build #501 failed in `:library:testDebugUnitTest`: 41 tests ran, 9 failed. The nine failures share a Robolectric `MavenArtifactFetcher` failure with an underlying `java.io.IOException` while fetching the Android runtime artifact. Kotlin compilation of the providers and app continued; APK packaging was skipped because the test task failed.
 
-A failed-job rerun was requested. This is consistent with a transient dependency fetch issue, but it is not yet proven. If it repeats, inspect the full Robolectric fetch exception and test report, then pin/cache the exact Robolectric Android runtime artifact or correct repository configuration. Do not disable Robolectric tests or mark them passed.
+A failed-job rerun was requested and the same workflow run subsequently completed successfully. This confirms the retry passed, but does not prove the original dependency-fetch issue cannot recur. If it repeats, inspect the full Robolectric fetch exception and test report, then pin/cache the exact Robolectric Android runtime artifact or correct repository configuration. Do not disable Robolectric tests or mark them passed.
 
 ## Suggested integration sequence
 
@@ -49,3 +49,17 @@ A failed-job rerun was requested. This is consistent with a transient dependency
 - **Device verified** means tested on the Realme Pad / actual client hardware.
 
 No PR is considered merged by this roadmap. Existing PRs remain open until their dependencies, tests and integration are reviewed.
+
+
+## PR overlap audit (2026-12-25)
+
+The current `feature/native-indexer-transport` branch already contains the substantive source changes from PRs #25-#39 and #43-#54, including the queue-write regression correction from PR #40. These PRs must not be merged into this branch a second time. Their presence is not a claim that every workflow is complete or device-verified.
+
+- **PR #40:** Queue regression test correction is already present in `TorrentQueueStoreTest.kt`; no additional cherry-pick is required.
+- **PR #41:** Its removable-storage test plan was missing from the integration branch. The plan has now been added at `docs/testing/REMOVABLE_STORAGE_TEST_PLAN.md`. The plan is a device-validation checklist, not evidence of a successful physical-device test.
+- **PR #42:** Do not copy its API documentation verbatim. It states that accounts, NSFW enforcement and streaming are not implemented, which is stale and contradicts the current code. Rewrite the security/compatibility section against current routes and tests before adopting any of its documentation.
+- **PR #55:** Roadmap documentation is represented here; this is not a product feature.
+
+## Duplicate-merge rule
+
+Before merging any outstanding PR, compare its head against this integration branch and inspect changed files. If its implementation is already present, close it as already incorporated only after verifying its unique commits contain no additional changes. Do not merge a stacked PR solely because it remains open.
