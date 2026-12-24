@@ -42,7 +42,6 @@ import android.net.Uri
 import android.os.StatFs
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.runBlocking
 import java.io.File
 
 private data class TmdbMediaMetadata(val adult: Boolean, val canonicalTitle: String, val year: Int?)
@@ -499,7 +498,7 @@ class MediaPilotWebService : Service() {
                                     MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use { ownership ->
                                         ownership.withResourceLock {
                                             MonitoringWorker.saveAndSchedule(this@MediaPilotWebService, monitored)
-                                            ownership.assign(monitorId, OwnedResourceType.WANTED, principal.userId)
+                                            ownership.assignLocked(monitorId, OwnedResourceType.WANTED, principal.userId)
                                         }
                                     }
                                     call.respondText(
@@ -512,8 +511,8 @@ class MediaPilotWebService : Service() {
                                 }
                             val torrentId = MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use { ownership ->
                                 ownership.withResourceLock {
-                                    val addedId = runBlocking { engine.addMagnet(best.result.magnetUri!!, File(filesDir, "downloads")) }
-                                    ownership.assign(addedId, OwnedResourceType.DOWNLOAD, principal.userId)
+                                    val addedId = engine.addMagnet(best.result.magnetUri!!, File(filesDir, "downloads"))
+                                    ownership.assignLocked(addedId, OwnedResourceType.DOWNLOAD, principal.userId)
                                     addedId
                                 }
                             }
@@ -587,18 +586,18 @@ class MediaPilotWebService : Service() {
                         val isRoot = session.account.role == MediaPilotRole.ROOT
                         val outcome = ownership.withResourceLock {
                             if (!isRoot) {
-                                ownership.removeOwner(id, OwnedResourceType.WANTED, session.account.id)
+                                ownership.removeOwnerLocked(id, OwnedResourceType.WANTED, session.account.id)
                                 if (ownership.hasOwners(id, OwnedResourceType.WANTED)) {
                                     "detached"
                                 } else {
                                     val removed = MonitorRecordStore.remove(this@MediaPilotWebService, id)
-                                    if (removed) ownership.remove(id, OwnedResourceType.WANTED)
-                                    else ownership.assign(id, OwnedResourceType.WANTED, session.account.id)
+                                    if (removed) ownership.removeLocked(id, OwnedResourceType.WANTED)
+                                    else ownership.assignLocked(id, OwnedResourceType.WANTED, session.account.id)
                                     if (removed) "removed" else "missing"
                                 }
                             } else {
                                 val removed = MonitorRecordStore.remove(this@MediaPilotWebService, id)
-                                if (removed) ownership.remove(id, OwnedResourceType.WANTED)
+                                if (removed) ownership.removeLocked(id, OwnedResourceType.WANTED)
                                 if (removed) "removed" else "missing"
                             }
                         }
@@ -848,20 +847,20 @@ class MediaPilotWebService : Service() {
                             val isRoot = session.account.role == MediaPilotRole.ROOT
                             val outcome = ownership.withResourceLock {
                                 if (!isRoot) {
-                                    ownership.removeOwner(id, OwnedResourceType.DOWNLOAD, session.account.id)
+                                    ownership.removeOwnerLocked(id, OwnedResourceType.DOWNLOAD, session.account.id)
                                     if (ownership.hasOwners(id, OwnedResourceType.DOWNLOAD)) {
                                         "detached"
-                                    } else if (!runBlocking { engine.remove(id, deleteFiles) }) {
-                                        ownership.assign(id, OwnedResourceType.DOWNLOAD, session.account.id)
+                                    } else if (!engine.remove(id, deleteFiles)) {
+                                        ownership.assignLocked(id, OwnedResourceType.DOWNLOAD, session.account.id)
                                         "missing"
                                     } else {
-                                        ownership.remove(id, OwnedResourceType.DOWNLOAD)
+                                        ownership.removeLocked(id, OwnedResourceType.DOWNLOAD)
                                         "removed"
                                     }
-                                } else if (!runBlocking { engine.remove(id, deleteFiles) }) {
+                                } else if (!engine.remove(id, deleteFiles)) {
                                     "missing"
                                 } else {
-                                    ownership.remove(id, OwnedResourceType.DOWNLOAD)
+                                    ownership.removeLocked(id, OwnedResourceType.DOWNLOAD)
                                     "removed"
                                 }
                             }
