@@ -76,6 +76,9 @@ class MediaPilotTorrentEngine(
         while (diagnosticLines.size > 100) diagnosticLines.pollLast()
     }
     fun diagnostics(): List<String> = diagnosticLines.toList()
+
+    /** Adds service-loop failures to the same Root-visible diagnostics feed. */
+    fun recordServiceDiagnostic(message: String) = recordDiagnostic("Service recovery · $message")
     private val stallTimeoutMillis = 90_000L
     private val resumeAlertListener = object : AlertListener {
         override fun types(): IntArray = intArrayOf(
