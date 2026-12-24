@@ -233,7 +233,6 @@ class MediaPilotTorrentEngine(
         sessionMutex.withLock {
             check(started) { "Torrent engine is not started" }
             require(magnetUri.startsWith("magnet:?", ignoreCase = true)) { "Invalid magnet URI" }
-            val torrentId = canonicalTorrentId(magnetUri)
 
             // Registration policy checks both canonical queue identity and active handles.
             TorrentQueueRegistration(
