@@ -113,9 +113,10 @@ class SafMediaFileMover(private val context: Context) : ImportFileMover {
                     }
                 } catch (error: Exception) {
                     if (error is CancellationException) { runCatching { temp?.delete() }; throw error }
-                    val removed = runCatching { temp?.delete() }.getOrDefault(false)
+                    val failedTemp = temp
+                    val removed = runCatching { failedTemp?.delete() == true }.getOrDefault(false)
                     return@withContext SafMoveResult(
-                        SafMoveStatus.COPY_FAILED, if (removed) null else temp?.uri,
+                        SafMoveStatus.COPY_FAILED, if (removed) null else failedTemp?.uri,
                         (error.message ?: "Copy failed; source was retained.") + if (removed) "" else " Temporary data could not be removed."
                     )
                 }
