@@ -29,7 +29,7 @@ fun LibraryScreen(engine: app.mediapilot.torrent.MediaPilotTorrentEngine, modifi
             val catalogued = withContext(Dispatchers.IO) {
                 runCatching {
                     LibraryCatalogStore(context).use { catalog ->
-                        catalog.list().map { item ->
+                        catalog.list(app.mediapilot.library.CatalogAvailability.AVAILABLE).map { item ->
                             LibraryTitle(
                                 item.id,
                                 item.title,
@@ -42,16 +42,7 @@ fun LibraryScreen(engine: app.mediapilot.torrent.MediaPilotTorrentEngine, modifi
             }
             // The library must represent imported media on storage only.
             // Search history and monitored/wanted titles are not library items.
-            titles = catalogued
-                .filter { item ->
-                    runCatching {
-                        LibraryCatalogStore(context).use { store ->
-                            store.get(item.id)?.availability == app.mediapilot.library.CatalogAvailability.AVAILABLE
-                        }
-                    }.getOrDefault(false)
-                }
-                .distinctBy { it.id }
-                .sortedBy { it.title.lowercase() }
+            titles = catalogued.distinctBy { it.id }.sortedBy { it.title.lowercase() }
             delay(2500)
         }
     }
