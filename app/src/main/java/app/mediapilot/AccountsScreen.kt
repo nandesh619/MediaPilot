@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -57,6 +58,7 @@ internal fun AccountsScreen(modifier: Modifier = Modifier) {
     var newUserNsfw by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<MediaPilotAccount?>(null) }
 
     val sessionStore = remember(context) { MediaPilotNativeSessionStore(context) }
 
@@ -102,15 +104,15 @@ internal fun AccountsScreen(modifier: Modifier = Modifier) {
             if (rootExists == false) {
                 Text("Create the first Root account", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "This is a one-time setup. Choose a strong password of at least 12 characters. No default account or password is created.",
+                    "This is a one-time setup. Choose a password of at least 4 characters. No default account or password is created.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(username, { username = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Root username") })
                 OutlinedTextField(displayName, { displayName = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Display name") })
-                OutlinedTextField(password, { password = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Password (12+ characters)") }, visualTransformation = PasswordVisualTransformation())
+                OutlinedTextField(password, { password = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Password (4+ characters)") }, visualTransformation = PasswordVisualTransformation())
                 Button(
-                    enabled = !busy && username.isNotBlank() && displayName.isNotBlank() && password.length >= 12,
+                    enabled = !busy && username.isNotBlank() && displayName.isNotBlank() && password.length >= 4,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
                         busy = true
@@ -219,7 +221,7 @@ internal fun AccountsScreen(modifier: Modifier = Modifier) {
                 Text("Restricted users are always blocked from NSFW media.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Button(
-                enabled = !busy && newUsername.isNotBlank() && newDisplayName.isNotBlank() && newPassword.length >= 12,
+                enabled = !busy && newUsername.isNotBlank() && newDisplayName.isNotBlank() && newPassword.length >= 4,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     busy = true
@@ -251,6 +253,11 @@ internal fun AccountsScreen(modifier: Modifier = Modifier) {
                         if (account.role == MediaPilotRole.ROOT) {
                             Text(if (account.enabled) "Root · enabled" else "Root · disabled", color = MaterialTheme.colorScheme.primary)
                         } else {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                                TextButton(onClick = { pendingDelete = account }, enabled = !busy) {
+                                    Text("Delete user", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(if (account.enabled) "Enabled" else "Disabled", modifier = Modifier.weight(1f))
                                 Switch(
@@ -296,6 +303,43 @@ internal fun AccountsScreen(modifier: Modifier = Modifier) {
                 }
             }
             }
+        }
+        pendingDelete?.let { account ->
+            AlertDialog(
+                onDismissRequest = { if (!busy) pendingDelete = null },
+                title = { Text("Delete ${account.displayName}?") },
+                text = { Text("This permanently deletes the account and revokes its sessions. Its ownership of shared downloads and wanted items will be removed, but files and resources owned by other users will be kept.") },
+                confirmButton = {
+                    TextButton(enabled = !busy, onClick = {
+                        busy = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    val store = MediaPilotAccountStore(context)
+                                    val ownership = app.mediapilot.server.MediaPilotResourceOwnershipStore(context)
+                                    try {
+                                        ownership.withResourceLock {
+                                            ownership.removeAllForOwnerLocked(account.id)
+                                            check(store.deleteUserAccount(account.id)) { "Account could not be deleted." }
+                                        }
+                                    } finally {
+                                        ownership.close()
+                                        store.close()
+                                    }
+                                }
+                                pendingDelete = null
+                                refresh(context)
+                                message = "User account deleted. Other users' shared downloads and files were preserved."
+                            } catch (e: Exception) {
+                                message = e.message ?: "Could not delete account."
+                            } finally { busy = false }
+                        }
+                    }) { Text("Delete permanently", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDelete = null }, enabled = !busy) { Text("Cancel") }
+                }
+            )
         }
         message?.let {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
