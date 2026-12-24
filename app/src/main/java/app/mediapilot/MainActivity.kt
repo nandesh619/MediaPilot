@@ -904,6 +904,8 @@ private fun SettingsScreen(
     onStopWeb: () -> Unit,
     onApiKeyChange: (String) -> Unit,
     onSaveApiKey: (String) -> Unit,
+    nsfwPasswordConfigured: Boolean,
+    onSaveNsfwPassword: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
@@ -996,6 +998,18 @@ private fun SettingsScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Text("NSFW access", style = MaterialTheme.typography.titleLarge)
+        var newNsfwPassword by remember { mutableStateOf("") }
+        var confirmNsfwPassword by remember { mutableStateOf("") }
+        var nsfwSaveMessage by remember { mutableStateOf<String?>(null) }
+        Text(if (nsfwPasswordConfigured) "Password is set. Enter a new password below to change it." else "Set a password to protect the NSFW section.", style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(value = newNsfwPassword, onValueChange = { newNsfwPassword = it; nsfwSaveMessage = null }, singleLine = true, label = { Text("New NSFW password") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = confirmNsfwPassword, onValueChange = { confirmNsfwPassword = it; nsfwSaveMessage = null }, singleLine = true, label = { Text("Confirm password") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+        Button(enabled = newNsfwPassword.isNotBlank() && newNsfwPassword == confirmNsfwPassword, onClick = {
+            onSaveNsfwPassword(newNsfwPassword)
+            newNsfwPassword = ""; confirmNsfwPassword = ""; nsfwSaveMessage = "NSFW password saved."
+        }) { Text(if (nsfwPasswordConfigured) "Change password" else "Set password") }
+        nsfwSaveMessage?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
         LibraryStorageSettings()
         Spacer(Modifier.height(18.dp))
         Text("Downloads", style = MaterialTheme.typography.titleLarge)
