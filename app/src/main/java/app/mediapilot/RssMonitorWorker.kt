@@ -13,6 +13,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import app.mediapilot.indexer.IndexerCategory
 import app.mediapilot.indexer.IndexerCatalog
+import app.mediapilot.server.MediaPilotResourceOwnershipStore
+import app.mediapilot.server.OwnedResourceType
 import app.mediapilot.providers.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -69,11 +71,30 @@ class RssMonitorWorker(context: Context, params: WorkerParameters) : CoroutineWo
                     var engine = MediaPilotTorrentService.engine
                     repeat(20) { if (engine == null) { delay(500); engine = MediaPilotTorrentService.engine } }
                     val readyEngine = engine ?: error("Torrent engine did not become ready; RSS match will be retried")
-                    if (!MonitorRecordStore.isClaimed(applicationContext, id)) continue
-                    readyEngine.addMagnet(best.result.magnetUri!!, File(applicationContext.filesDir, "downloads"))
-                    MonitorRecordStore.finishGrab(
-                        applicationContext, id, true, "RSS download queued: " + best.result.releaseTitle
-                    )
+                    val ownership = MediaPilotResourceOwnershipStore(applicationContext)
+                    val torrentId = try {
+                        ownership.withResourceLock {
+                            if (!MonitorRecordStore.isClaimed(applicationContext, id)) {
+                                null
+                            } else {
+                                val addedId = readyEngine.addMagnet(
+                                    best.result.magnetUri!!,
+                                    File(applicationContext.filesDir, "downloads")
+                                )
+                                val ownerId = record.optString("owner_user_id")
+                                if (ownerId.isNotBlank()) {
+                                    ownership.assignLocked(addedId, OwnedResourceType.DOWNLOAD, ownerId)
+                                }
+                                MonitorRecordStore.finishGrab(
+                                    applicationContext, id, true, "RSS download queued: " + best.result.releaseTitle
+                                )
+                                addedId
+                            }
+                        }
+                    } finally {
+                        ownership.close()
+                    }
+                    if (torrentId == null) continue
                 } catch (failure: Exception) {
                     MonitorRecordStore.finishGrab(
                         applicationContext, id, false, "RSS download could not be queued; will retry"
@@ -83,6 +104,8 @@ class RssMonitorWorker(context: Context, params: WorkerParameters) : CoroutineWo
             }
             prefs.edit().putLong(PREF_LAST_SUCCESS, System.currentTimeMillis()).apply()
             Result.success()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             prefs.edit().putLong(PREF_LAST_ERROR, System.currentTimeMillis()).apply()
             Result.retry()
