@@ -51,7 +51,7 @@ class ImportJobStoreStabilityTest {
         }
     }
 
-    @Test fun startupMovesAmbiguousInFlightJobsToReviewWithoutTouchingSourceRecord() {
+    @Test fun startupMovesInterruptedJobsToRetryPendingWithoutTouchingSourceRecord() {
         val store = freshStore()
         try {
             listOf(ImportJobState.COPYING, ImportJobState.VERIFYING, ImportJobState.FINALIZING)
@@ -66,7 +66,7 @@ class ImportJobStoreStabilityTest {
             assertEquals(3, store.recoverInterruptedJobs())
             listOf("interrupted-COPYING", "interrupted-VERIFYING", "interrupted-FINALIZING").forEach { id ->
                 val recovered = store.get(id)!!
-                assertEquals(ImportJobState.NEEDS_REVIEW, recovered.state)
+                assertEquals(ImportJobState.RETRY_PENDING, recovered.state)
                 assertEquals("/tmp/$id.mkv", recovered.sourcePath)
             }
         } finally {

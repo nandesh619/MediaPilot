@@ -16,220 +16,144 @@ enum class SafMoveStatus {
     COPY_FAILED, VERIFICATION_FAILED, FINALIZE_FAILED, SOURCE_DELETE_FAILED
 }
 
-data class SafMoveResult(
-    val status: SafMoveStatus,
-    val destinationUri: Uri? = null,
-    val detail: String
-)
+data class SafMoveResult(val status: SafMoveStatus, val destinationUri: Uri? = null, val detail: String)
 
 /**
- * Imports a completed torrent file into a user-selected SAF tree.
- * Caller must verify torrent completion and stop/release its handle first.
- * The source is deleted only after destination SHA-256 verification and finalization.
+ * Imports a completed torrent file into a SAF tree. Existing final/temp files are
+ * reconciled by SHA-256; no existing destination is overwritten.
  */
 class SafMediaFileMover(private val context: Context) : ImportFileMover {
     private val resolver = context.contentResolver
-    override suspend fun moveVerified(
-        sourceFile: File,
-        destinationTreeUri: Uri,
-        relativePath: String
-    ): SafMoveResult = withContext(Dispatchers.IO) {
-        val segments = validateRelativePath(relativePath)
-            ?: return@withContext SafMoveResult(
-                SafMoveStatus.COPY_FAILED,
-                detail = "Destination path is invalid."
-            )
-        if (!sourceFile.exists() || !sourceFile.isFile || !sourceFile.canRead()) {
-            return@withContext SafMoveResult(SafMoveStatus.SOURCE_MISSING, detail = "Source is missing or unreadable.")
-        }
 
-        val sourceLength = sourceFile.length()
-        val sourceModifiedAt = sourceFile.lastModified()
-        val root = try {
-            DocumentFile.fromTreeUri(context, destinationTreeUri)
-        } catch (_: SecurityException) {
-            null
-        } ?: return@withContext SafMoveResult(
-            SafMoveStatus.DESTINATION_UNAVAILABLE,
-            detail = "Selected storage folder is unavailable."
-        )
-        val rootWritable = try {
-            root.exists() && root.isDirectory && root.canWrite()
-        } catch (_: SecurityException) {
-            false
-        }
-        if (!rootWritable) {
-            return@withContext SafMoveResult(
-                SafMoveStatus.DESTINATION_UNAVAILABLE,
-                detail = "Selected storage folder is offline or not writable."
-            )
-        }
-
-        var parent = root
-        for (segment in segments.dropLast(1)) {
-            val existing = try {
-                parent.findFile(segment)
-            } catch (_: SecurityException) {
-                null
+    override suspend fun moveVerified(sourceFile: File, destinationTreeUri: Uri, relativePath: String): SafMoveResult =
+        withContext(Dispatchers.IO) {
+            val segments = validateRelativePath(relativePath)
+                ?: return@withContext SafMoveResult(SafMoveStatus.COPY_FAILED, detail = "Destination path is invalid.")
+            if (!sourceFile.exists() || !sourceFile.isFile || !sourceFile.canRead()) {
+                return@withContext SafMoveResult(SafMoveStatus.SOURCE_MISSING, detail = "Source is missing or unreadable.")
             }
-            parent = when {
-                existing == null -> try {
-                    parent.createDirectory(segment)
-                } catch (_: SecurityException) {
-                    null
+            val sourceLength = sourceFile.length()
+            val sourceModifiedAt = sourceFile.lastModified()
+            val sourceDigest = try { digestFile(sourceFile) } catch (error: Exception) {
+                return@withContext SafMoveResult(SafMoveStatus.COPY_FAILED, detail = error.message ?: "Could not read source.")
+            }
+            val sourceStillMatches = {
+                sourceSnapshotUnchanged(sourceFile, sourceLength, sourceModifiedAt) &&
+                    runCatching { MessageDigest.isEqual(sourceDigest, digestFile(sourceFile)) }.getOrDefault(false)
+            }
+
+            val root = try { DocumentFile.fromTreeUri(context, destinationTreeUri) } catch (_: RuntimeException) { null }
+                ?: return@withContext SafMoveResult(SafMoveStatus.DESTINATION_UNAVAILABLE, detail = "Selected storage folder is unavailable.")
+            val rootWritable = try { root.exists() && root.isDirectory && root.canWrite() } catch (_: RuntimeException) { false }
+            if (!rootWritable) return@withContext SafMoveResult(
+                SafMoveStatus.DESTINATION_UNAVAILABLE, detail = "Selected storage folder is offline or not writable."
+            )
+
+            var parent = root
+            for (segment in segments.dropLast(1)) {
+                val existing = try { parent.findFile(segment) } catch (_: RuntimeException) {
+                    return@withContext SafMoveResult(SafMoveStatus.DESTINATION_UNAVAILABLE, detail = "Could not inspect destination folder.")
                 }
-                existing.isDirectory -> existing
-                else -> return@withContext SafMoveResult(
-                    SafMoveStatus.DESTINATION_EXISTS,
-                    detail = "A file blocks destination folder '$segment'."
+                parent = when {
+                    existing == null -> try { parent.createDirectory(segment) } catch (_: RuntimeException) { null }
+                    existing.isDirectory -> existing
+                    else -> return@withContext SafMoveResult(SafMoveStatus.DESTINATION_EXISTS, detail = "A file blocks destination folder '$segment'.")
+                } ?: return@withContext SafMoveResult(SafMoveStatus.DESTINATION_UNAVAILABLE, detail = "Could not access or create destination folder '$segment'.")
+            }
+
+            val fileName = segments.last()
+            val tempName = ".$fileName.mediapilot-part"
+            val existingDestination = try { parent.findFile(fileName) } catch (_: RuntimeException) {
+                return@withContext SafMoveResult(SafMoveStatus.DESTINATION_UNAVAILABLE, detail = "Could not inspect final destination.")
+            }
+            // Crash after rename but before journal commit: accept only byte-identical final content.
+            if (existingDestination != null) {
+                if (!existingDestination.isFile) return@withContext SafMoveResult(
+                    SafMoveStatus.DESTINATION_EXISTS, existingDestination.uri, "A non-file item occupies the destination; source was retained."
                 )
-            } ?: return@withContext SafMoveResult(
-                SafMoveStatus.DESTINATION_UNAVAILABLE,
-                detail = "Could not access or create destination folder '$segment'."
-            )
-        }
-
-        val fileName = segments.last()
-        val existingDestination = try {
-            parent.findFile(fileName)
-        } catch (_: SecurityException) {
-            return@withContext SafMoveResult(
-                SafMoveStatus.DESTINATION_UNAVAILABLE,
-                detail = "Could not inspect the destination folder."
-            )
-        }
-        if (existingDestination != null) {
-            return@withContext SafMoveResult(
-                SafMoveStatus.DESTINATION_EXISTS,
-                detail = "Destination already contains '$fileName'; nothing was overwritten."
-            )
-        }
-        val tempName = ".$fileName.mediapilot-part"
-        val existingTemp = try {
-            parent.findFile(tempName)
-        } catch (_: SecurityException) {
-            return@withContext SafMoveResult(
-                SafMoveStatus.DESTINATION_UNAVAILABLE,
-                detail = "Could not inspect the temporary destination."
-            )
-        }
-        if (existingTemp != null) {
-            return@withContext SafMoveResult(
-                SafMoveStatus.DESTINATION_EXISTS,
-                destinationUri = existingTemp.uri,
-                detail = "A previous partial copy exists; source was retained for recovery."
-            )
-        }
-        val temp = try {
-            parent.createFile(mimeType(fileName), tempName)
-        } catch (_: SecurityException) {
-            null
-        } ?: return@withContext SafMoveResult(
-            SafMoveStatus.DESTINATION_UNAVAILABLE,
-            detail = "Could not create temporary destination file."
-        )
-
-        val sourceDigest: ByteArray
-        val copiedDigest: ByteArray
-        try {
-            sourceDigest = digestFile(sourceFile)
-            FileInputStream(sourceFile).use { input ->
-                resolver.openOutputStream(temp.uri, "w")?.use { output ->
-                    input.copyTo(output, 64 * 1024)
-                    output.flush()
-                } ?: throw FileNotFoundException("Cannot open destination for writing.")
+                val matches = runCatching { MessageDigest.isEqual(sourceDigest, digestUri(existingDestination.uri)) }.getOrDefault(false)
+                if (!matches) return@withContext SafMoveResult(
+                    SafMoveStatus.DESTINATION_EXISTS, existingDestination.uri, "Destination has different content; source was retained."
+                )
+                if (!sourceStillMatches()) return@withContext SafMoveResult(
+                    SafMoveStatus.VERIFICATION_FAILED, existingDestination.uri, "Source changed during reconciliation; both copies were retained."
+                )
+                if (!sourceFile.delete()) return@withContext SafMoveResult(
+                    SafMoveStatus.SOURCE_DELETE_FAILED, existingDestination.uri, "Matching destination is verified, but source cleanup failed."
+                )
+                return@withContext SafMoveResult(SafMoveStatus.MOVED, existingDestination.uri, "Existing destination matched source SHA-256; import reconciled.")
             }
-            copiedDigest = digestUri(temp.uri)
-            if (!sourceSnapshotUnchanged(sourceFile, sourceLength, sourceModifiedAt) ||
-                !MessageDigest.isEqual(sourceDigest, digestFile(sourceFile))
-            ) {
-                throw IllegalStateException("Source changed during copy; source was retained.")
+
+            var temp = try { parent.findFile(tempName) } catch (_: RuntimeException) {
+                return@withContext SafMoveResult(SafMoveStatus.DESTINATION_UNAVAILABLE, detail = "Could not inspect temporary destination.")
             }
-        } catch (error: Exception) {
-            if (error is CancellationException) {
-                runCatching { temp.delete() }
-                throw error
+            // Reuse a complete interrupted copy; remove a partial temp and recopy from source.
+            if (temp != null) {
+                val existingTemp = temp!!
+                val complete = existingTemp.isFile && runCatching {
+                    MessageDigest.isEqual(sourceDigest, digestUri(existingTemp.uri))
+                }.getOrDefault(false)
+                if (!complete) {
+                    val removed = runCatching { existingTemp.delete() }.getOrDefault(false)
+                    if (!removed) return@withContext SafMoveResult(
+                        SafMoveStatus.FINALIZE_FAILED, existingTemp.uri, "Incomplete temporary copy could not be removed; source was retained."
+                    )
+                    temp = null
+                }
             }
-            val removed = runCatching { temp.delete() }.getOrDefault(false)
-            return@withContext SafMoveResult(
-                SafMoveStatus.COPY_FAILED,
-                destinationUri = if (removed) null else temp.uri,
-                detail = (error.message ?: "Copy failed; source was retained.") +
-                    if (removed) "" else " Temporary data could not be removed and needs review."
-            )
-        }
+            if (temp == null) {
+                temp = try { parent.createFile(mimeType(fileName), tempName) } catch (_: RuntimeException) { null }
+                    ?: return@withContext SafMoveResult(SafMoveStatus.DESTINATION_UNAVAILABLE, detail = "Could not create temporary destination file.")
+                try {
+                    FileInputStream(sourceFile).use { input ->
+                        resolver.openOutputStream(temp!!.uri, "w")?.use { output ->
+                            input.copyTo(output, 64 * 1024)
+                            output.flush()
+                        } ?: throw FileNotFoundException("Cannot open destination for writing.")
+                    }
+                } catch (error: Exception) {
+                    if (error is CancellationException) { runCatching { temp?.delete() }; throw error }
+                    val failedTemp = temp
+                    val removed = runCatching { failedTemp?.delete() == true }.getOrDefault(false)
+                    return@withContext SafMoveResult(
+                        SafMoveStatus.COPY_FAILED, if (removed) null else failedTemp?.uri,
+                        (error.message ?: "Copy failed; source was retained.") + if (removed) "" else " Temporary data could not be removed."
+                    )
+                }
+            }
 
-        if (!MessageDigest.isEqual(sourceDigest, copiedDigest)) {
-            val removed = runCatching { temp.delete() }.getOrDefault(false)
-            return@withContext SafMoveResult(
-                SafMoveStatus.VERIFICATION_FAILED,
-                destinationUri = if (removed) null else temp.uri,
-                detail = "SHA-256 verification failed; source was retained." +
-                    if (removed) "" else " Temporary data could not be removed and needs review."
+            val workingTemp = temp ?: return@withContext SafMoveResult(
+                SafMoveStatus.FINALIZE_FAILED, detail = "Temporary destination could not be established; source was retained."
             )
-        }
-
-        val destinationNowExists = try {
-            parent.findFile(fileName) != null
-        } catch (_: SecurityException) {
-            true
-        }
-        val renamed = !destinationNowExists && runCatching { temp.renameTo(fileName) }.getOrDefault(false)
-        if (!renamed) {
-            return@withContext SafMoveResult(
-                SafMoveStatus.FINALIZE_FAILED,
-                destinationUri = temp.uri,
-                detail = "Verified temporary copy remains; source was retained."
+            val copiedDigest = try { digestUri(workingTemp.uri) } catch (error: Exception) {
+                return@withContext SafMoveResult(SafMoveStatus.VERIFICATION_FAILED, workingTemp.uri, error.message ?: "Temporary copy could not be read.")
+            }
+            if (!MessageDigest.isEqual(sourceDigest, copiedDigest) || !sourceStillMatches()) {
+                val removed = runCatching { workingTemp.delete() }.getOrDefault(false)
+                return@withContext SafMoveResult(
+                    SafMoveStatus.VERIFICATION_FAILED, if (removed) null else workingTemp.uri,
+                    "Temporary copy or source verification failed; source was retained."
+                )
+            }
+            val destinationAppeared = try { parent.findFile(fileName) != null } catch (_: RuntimeException) { true }
+            if (destinationAppeared || !runCatching { workingTemp.renameTo(fileName) }.getOrDefault(false)) {
+                return@withContext SafMoveResult(SafMoveStatus.FINALIZE_FAILED, workingTemp.uri, "Verified temporary copy remains; source was retained.")
+            }
+            val finalFile = try { parent.findFile(fileName) } catch (_: RuntimeException) { null }
+            if (finalFile == null || !finalFile.isFile) return@withContext SafMoveResult(
+                SafMoveStatus.FINALIZE_FAILED, workingTemp.uri, "Final destination could not be confirmed; source was retained."
             )
-        }
-        val finalFile = try {
-            parent.findFile(fileName)
-        } catch (_: SecurityException) {
-            null
-        }
-        if (finalFile == null || !finalFile.isFile) {
-            return@withContext SafMoveResult(
-                SafMoveStatus.FINALIZE_FAILED,
-                destinationUri = temp.uri,
-                detail = "Final destination could not be confirmed; source was retained."
+            val finalDigest = try { digestUri(finalFile.uri) } catch (error: Exception) {
+                return@withContext SafMoveResult(SafMoveStatus.VERIFICATION_FAILED, finalFile.uri, error.message ?: "Final destination could not be re-read.")
+            }
+            if (!MessageDigest.isEqual(sourceDigest, finalDigest) || !sourceStillMatches()) {
+                return@withContext SafMoveResult(SafMoveStatus.VERIFICATION_FAILED, finalFile.uri, "Final destination or source changed; source was retained.")
+            }
+            if (!sourceFile.delete()) return@withContext SafMoveResult(
+                SafMoveStatus.SOURCE_DELETE_FAILED, finalFile.uri, "Destination is verified, but source deletion failed."
             )
+            SafMoveResult(SafMoveStatus.MOVED, finalFile.uri, "Destination verified and source removed.")
         }
-        val finalDigest = try {
-            digestUri(finalFile.uri)
-        } catch (error: Exception) {
-            return@withContext SafMoveResult(
-                SafMoveStatus.VERIFICATION_FAILED,
-                destinationUri = finalFile.uri,
-                detail = error.message ?: "Final destination could not be re-read; source was retained."
-            )
-        }
-        if (!MessageDigest.isEqual(sourceDigest, finalDigest)) {
-            return@withContext SafMoveResult(
-                SafMoveStatus.VERIFICATION_FAILED,
-                destinationUri = finalFile.uri,
-                detail = "Final destination changed after rename; source was retained."
-            )
-        }
-
-        // Re-check immediately before deletion. The caller must have released the torrent handle.
-        if (!sourceSnapshotUnchanged(sourceFile, sourceLength, sourceModifiedAt) ||
-            !MessageDigest.isEqual(sourceDigest, digestFile(sourceFile))
-        ) {
-            return@withContext SafMoveResult(
-                SafMoveStatus.VERIFICATION_FAILED,
-                destinationUri = finalFile.uri,
-                detail = "Source changed before cleanup; both copies were retained for review."
-            )
-        }
-        if (!sourceFile.delete()) {
-            return@withContext SafMoveResult(
-                SafMoveStatus.SOURCE_DELETE_FAILED,
-                destinationUri = finalFile.uri,
-                detail = "Destination is verified, but source deletion failed. Review the duplicate source."
-            )
-        }
-        SafMoveResult(SafMoveStatus.MOVED, finalFile.uri, "Destination verified and source removed.")
-    }
 
     companion object {
         internal fun validateRelativePath(relativePath: String): List<String>? {
@@ -238,8 +162,7 @@ class SafMediaFileMover(private val context: Context) : ImportFileMover {
             if (segments.any { segment ->
                     segment.isBlank() || segment == "." || segment == ".." ||
                         segment.contains('\\') || segment.contains('\u0000')
-                }
-            ) return null
+                }) return null
             return segments
         }
     }
@@ -251,11 +174,7 @@ class SafMediaFileMover(private val context: Context) : ImportFileMover {
         val md = MessageDigest.getInstance("SHA-256")
         FileInputStream(file).use { input ->
             val buffer = ByteArray(64 * 1024)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                md.update(buffer, 0, count)
-            }
+            while (true) { val count = input.read(buffer); if (count < 0) break; md.update(buffer, 0, count) }
         }
         return md.digest()
     }
@@ -264,11 +183,7 @@ class SafMediaFileMover(private val context: Context) : ImportFileMover {
         val md = MessageDigest.getInstance("SHA-256")
         resolver.openInputStream(uri)?.use { input ->
             val buffer = ByteArray(64 * 1024)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                md.update(buffer, 0, count)
-            }
+            while (true) { val count = input.read(buffer); if (count < 0) break; md.update(buffer, 0, count) }
         } ?: throw FileNotFoundException("Cannot read destination copy.")
         return md.digest()
     }

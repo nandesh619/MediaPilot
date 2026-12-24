@@ -161,9 +161,10 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
     }
 
     /**
-     * Called at startup. In-flight jobs are moved to NEEDS_REVIEW because a crash
-     * may have happened after destination rename but before source deletion.
-     * Source files are never touched by recovery classification.
+     * Called at startup. In-flight jobs return to RETRY_PENDING so the mover can
+     * reconcile a verified temp/final copy by digest. If source cleanup already
+     * completed before the crash, the retry detects the missing source and moves
+     * the job to NEEDS_REVIEW. This classification never touches source files.
      */
     fun recoverInterruptedJobs(): Int {
         val db = writableDatabase
@@ -177,8 +178,8 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
             )
             active.forEach { state ->
                 val values = ContentValues().apply {
-                    put("state", ImportJobState.NEEDS_REVIEW.name)
-                    put("last_error", "Import interrupted by process shutdown; verify source and destination before retry.")
+                    put("state", ImportJobState.RETRY_PENDING.name)
+                    put("last_error", "Import interrupted; retry will reconcile any existing destination by SHA-256.")
                     put("updated_at", System.currentTimeMillis())
                 }
                 recovered += db.update(TABLE, values, "state = ?", arrayOf(state.name))
