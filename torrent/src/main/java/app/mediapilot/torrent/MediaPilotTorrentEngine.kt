@@ -172,13 +172,23 @@ class MediaPilotTorrentEngine(
                             }
                             val resumeFile = resumeStore.fileFor(canonicalId)
                             val resumeBytes = resumeStore.load(canonicalId)
-                            val resumeParams = resumeBytes?.let {
-                                runCatching { AddTorrentParams.readResumeData(it) }.getOrNull()
+                            val resumeParams = resumeBytes?.let { bytes ->
+                                runCatching { AddTorrentParams.readResumeData(bytes) }
+                                    .onFailure { failure ->
+                                        recordDiagnostic(
+                                            "Invalid resume snapshot · $canonicalId · " +
+                                                (failure.message ?: failure.javaClass.simpleName)
+                                        )
+                                        runCatching { resumeStore.delete(canonicalId) }
+                                    }.getOrNull()
                             }
                             val resumeInfo = resumeParams?.torrentInfo()
-                            if (resumeInfo != null && resumeInfo.isValid && resumeFile.isFile) {
+                            val resumeMatchesTorrent = resumeInfo != null &&
+                                resumeInfo.isValid &&
+                                resumeInfo.infoHash().toHex().equals(canonicalId, ignoreCase = true)
+                            if (resumeMatchesTorrent && resumeFile.isFile) {
                                 session.download(
-                                    resumeInfo,
+                                    resumeInfo!!,
                                     directory,
                                     resumeFile,
                                     null,
@@ -186,6 +196,10 @@ class MediaPilotTorrentEngine(
                                     TorrentFlags.AUTO_MANAGED
                                 )
                             } else {
+                                if (resumeBytes != null && !resumeMatchesTorrent) {
+                                    recordDiagnostic("Resume snapshot identity mismatch · $canonicalId")
+                                    runCatching { resumeStore.delete(canonicalId) }
+                                }
                                 session.download(entry.magnetUri, directory, TorrentFlags.AUTO_MANAGED)
                             }
                         }
@@ -199,7 +213,8 @@ class MediaPilotTorrentEngine(
                         }
                         restoreFailures.remove(canonicalId)
                     } catch (failure: Exception) {
-                        restoreFailures[entry.id] = failure.message ?: failure.javaClass.simpleName
+                        restoreFailures[canonicalTorrentId(entry.magnetUri)] =
+                            failure.message ?: failure.javaClass.simpleName
                         recordDiagnostic("Queue restore failed · ${entry.id} · " +
                             (failure.message ?: failure.javaClass.simpleName))
                     }
