@@ -26,6 +26,7 @@ import app.mediapilot.indexer.IndexerCategory
 import app.mediapilot.indexer.IndexerCatalog
 import app.mediapilot.library.LibraryCatalogStore
 import app.mediapilot.library.SafStorageAccess
+import app.mediapilot.server.MediaPilotAccount
 import app.mediapilot.server.MediaPilotAccountStore
 import app.mediapilot.server.MediaPilotRole
 import app.mediapilot.server.MediaPilotSession
@@ -928,6 +929,48 @@ class MediaPilotWebService : Service() {
         return START_STICKY
     }
 
+
+    private fun bearerToken(call: ApplicationCall): String? {
+        val header = call.request.headers[HttpHeaders.Authorization] ?: return null
+        if (!header.startsWith("Bearer ", ignoreCase = true)) return null
+        return header.substringAfter(' ').trim().takeIf { it.isNotBlank() }
+    }
+
+    private suspend fun requireUserSession(call: ApplicationCall): MediaPilotSession? {
+        val token = bearerToken(call)
+        if (token == null) {
+            respondApiError(call, HttpStatusCode.Unauthorized, "UNAUTHORIZED", "A valid Bearer session is required")
+            return null
+        }
+        val store = MediaPilotAccountStore(this)
+        return try {
+            store.resolveSession(token) ?: run {
+                respondApiError(call, HttpStatusCode.Unauthorized, "INVALID_SESSION", "Session is expired, revoked, or disabled")
+                null
+            }
+        } finally {
+            store.close()
+        }
+    }
+
+    private suspend fun requireRootSession(call: ApplicationCall): MediaPilotSession? {
+        val session = requireUserSession(call) ?: return null
+        if (!MediaPilotAccessPolicy.canManageUsers(session.account.principal())) {
+            respondApiError(call, HttpStatusCode.Forbidden, "ROOT_REQUIRED", "Only the Root account can manage users")
+            return null
+        }
+        return session
+    }
+
+    private fun MediaPilotAccount.toPublicJson() = JSONObject()
+        .put("id", id)
+        .put("username", username)
+        .put("display_name", displayName)
+        .put("role", role.name.lowercase())
+        .put("nsfw_allowed", nsfwAllowed)
+        .put("enabled", enabled)
+        .put("created_at", createdAt)
+        .put("updated_at", updatedAt)
 
     private suspend fun respondApiError(call: ApplicationCall, status: HttpStatusCode, code: String, message: String) {
         call.respondText(
