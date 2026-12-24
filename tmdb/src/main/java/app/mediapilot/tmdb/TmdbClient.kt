@@ -66,7 +66,7 @@ class TmdbClient {
             require(query.isNotBlank()) { "Enter a title to search." }
             val endpoint = if (mediaType == TmdbMediaType.MOVIE) "movie" else "tv"
             val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-            val url = URL("https://api.themoviedb.org/3/search/$endpoint?api_key=${URLEncoder.encode(apiKey.trim(), \"UTF-8\")}&query=$encoded&include_adult=$includeAdult")
+            val url = URL("https://api.themoviedb.org/3/search/$endpoint?api_key=${URLEncoder.encode(apiKey.trim(), "UTF-8")}&query=$encoded&include_adult=$includeAdult")
             val connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 12000
