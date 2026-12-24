@@ -31,6 +31,8 @@ Clients should branch on `error.code`, not parse the message. HTTP status codes 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/v1/health` | Server and torrent-engine health |
+| GET | `/api/v1/settings` | Read persisted server-wide release defaults |
+| PUT | `/api/v1/settings` | Validate and save server-wide release defaults |
 | GET | `/api/v1/downloads` | Current torrent queue and transfer state |
 | POST | `/api/v1/downloads/{id}/pause` | Pause one torrent |
 | POST | `/api/v1/downloads/{id}/resume` | Resume one torrent |
@@ -89,3 +91,19 @@ A missing or non-boolean choice returns `400 REMOVAL_CHOICE_REQUIRED` and does n
 ## Compatibility
 
 Existing discovery endpoints under `/api/*` remain available for the current web page during migration. New management clients must use `/api/v1/*`. Future breaking changes require a new version prefix; additive fields may be introduced within v1.
+
+
+### Server settings
+
+`GET /api/v1/settings` returns the persisted `default_resolution` and `default_audio_language` values. Defaults are `1080p` and `English`.
+
+`PUT /api/v1/settings` accepts either or both fields:
+
+```json
+{
+  "default_resolution": "1080p",
+  "default_audio_language": "English"
+}
+```
+
+Resolution must be one of `2160p`, `1080p`, `720p`, `576p`, or `480p`. Audio language must be `English` or `Hindi`. Invalid values return a machine-readable v1 error. Values are stored on the Android host and shared across browser clients. The browser uses them as defaults for per-title release selection; users can still override them for an individual title.
