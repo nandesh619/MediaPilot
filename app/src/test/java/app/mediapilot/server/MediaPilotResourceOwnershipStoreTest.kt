@@ -8,6 +8,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.runner.RunWith
+import kotlinx.coroutines.runBlocking
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
@@ -55,12 +56,12 @@ class MediaPilotResourceOwnershipStoreTest {
         val release = CountDownLatch(1)
         val attached = AtomicBoolean(false)
         val remover = Thread {
-            first.withResourceLock {
+            runBlocking { first.withResourceLock {
                 first.removeOwner("hash-lock", OwnedResourceType.DOWNLOAD, "alice")
                 entered.countDown()
                 release.await(2, TimeUnit.SECONDS)
                 assertFalse(first.hasOwners("hash-lock", OwnedResourceType.DOWNLOAD))
-            }
+            } }
         }
         val requester = Thread {
             entered.await(2, TimeUnit.SECONDS)
