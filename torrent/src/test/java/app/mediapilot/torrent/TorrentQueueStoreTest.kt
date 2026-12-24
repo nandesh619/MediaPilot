@@ -96,7 +96,8 @@ class TorrentQueueStoreTest {
         val original = TorrentQueueEntry("original", "magnet:?xt=urn:btih:original", "/downloads/original")
         store.upsert(original)
 
-        // Prevent creation of the temporary file. The committed queue must remain untouched.
+        // Obstruct the temp path after the primary file is committed. The next
+        // write must fail safely without changing the last committed queue.
         val tempAsDirectory = File(temporaryFolder.root, "queue.properties.tmp")
         assertTrue(tempAsDirectory.mkdir())
         assertTrue(File(tempAsDirectory, "keep").createNewFile())
@@ -104,16 +105,18 @@ class TorrentQueueStoreTest {
             store.upsert(TorrentQueueEntry("new", "magnet:?xt=urn:btih:new", "/downloads/new"))
             fail("Expected the queue write to fail")
         } catch (expected: IllegalStateException) {
-            // Expected: stale-temp recovery refuses to destroy an unexpected non-empty directory.
+            // Recovery refuses to delete an unexpected non-empty temp directory.
         }
 
-        // The failed writer must not replace or truncate the last committed queue.
-        // The intentionally obstructed temp path prevents load() from performing stale-temp cleanup,
-        // so compare the committed primary bytes directly here.
-        val committed = file.readText()
-        assertTrue(committed.contains("torrent.0.id=original"))
-        assertTrue(committed.contains("torrent.0.magnet=magnet:?xt=urn:btih:original"))
-        assertTrue(committed.contains("torrent.0.directory=/downloads/original"))
+        // Read the committed primary directly: store.load() intentionally attempts
+        // temp recovery and would encounter the obstruction created above.
+        val committed = java.util.Properties().apply {
+            file.inputStream().use { load(it) }
+        }
+        assertEquals("1", committed.getProperty("count"))
+        assertEquals("original", committed.getProperty("torrent.0.id"))
+        assertEquals("magnet:?xt=urn:btih:original", committed.getProperty("torrent.0.magnet"))
+        assertEquals("/downloads/original", committed.getProperty("torrent.0.directory"))
     }
 
     @Test fun missingFileLoadsAsEmptyQueue() {
