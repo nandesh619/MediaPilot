@@ -289,7 +289,6 @@ class MediaPilotTorrentService : Service() {
         // Stop new monitor/save calls before taking the engine mutex for shutdown.
         scopeJob?.cancel()
         val currentEngine = engine
-        engine = null
         if (::importJobStore.isInitialized && scopeJob != null) {
             // Close the journal only after its recovery coroutine has completed.
             scopeJob.invokeOnCompletion { importJobStore.close() }
@@ -300,10 +299,31 @@ class MediaPilotTorrentService : Service() {
             // Never block Android's main thread in Service.onDestroy(). Keep shutdown
             // on a dedicated thread so fast-resume alerts can be collected without ANR risk.
             Thread({
-                runBlocking(Dispatchers.IO) {
-                    withTimeoutOrNull(SERVICE_SHUTDOWN_TIMEOUT_MS) {
-                        runCatching { currentEngine.stop() }
+                val stopped = runCatching {
+                    runBlocking(Dispatchers.IO) {
+                        withTimeoutOrNull(SERVICE_SHUTDOWN_TIMEOUT_MS) {
+                            currentEngine.stop()
+                            true
+                        } ?: false
                     }
+                }.getOrElse { failure ->
+                    android.util.Log.e(
+                        "MediaPilotTorrentService",
+                        "Torrent engine shutdown failed",
+                        failure
+                    )
+                    false
+                }
+                if (stopped) {
+                    synchronized(MediaPilotTorrentService::class.java) {
+                        if (engine === currentEngine) engine = null
+                    }
+                } else {
+                    android.util.Log.e(
+                        "MediaPilotTorrentService",
+                        "Torrent engine shutdown did not complete within the bounded timeout; " +
+                            "retaining the engine reference for diagnostics"
+                    )
                 }
             }, "MediaPilot-engine-shutdown").apply {
                 isDaemon = false
