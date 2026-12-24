@@ -1135,28 +1135,14 @@ class MediaPilotWebService : Service() {
                                 respondApiError(call, HttpStatusCode.Conflict, "MEDIA_LENGTH_UNKNOWN", "The storage provider does not expose a seekable file length")
                                 return@head
                             }
-                            val plan = app.mediapilot.server.MediaByteRangeParser.responsePlan(
-                                call.request.headers[HttpHeaders.Range], length
-                            )
+                            // RFC 9110 Range semantics apply to GET. HEAD reports the
+                            // complete representation metadata and ignores any Range header.
                             call.response.headers.append(HttpHeaders.AcceptRanges, "bytes")
                             call.response.headers.append(HttpHeaders.CacheControl, "private, no-store")
                             val mime = contentResolver.getType(uri)?.let { runCatching { ContentType.parse(it) }.getOrNull() }
                                 ?: ContentType.Application.OctetStream
-                            if (plan.contentRange != null) {
-                                call.response.headers.append(HttpHeaders.ContentRange, plan.contentRange)
-                            }
-                            val status = if (plan.statusCode == 416) {
-                                HttpStatusCode(416, "Range Not Satisfiable")
-                            } else if (plan.statusCode == 206) {
-                                HttpStatusCode.PartialContent
-                            } else {
-                                HttpStatusCode.OK
-                            }
-                            if (plan.statusCode != 416) {
-                                call.response.headers.append(HttpHeaders.ContentLength, plan.contentLength.toString())
-                            }
-                            // Keep GET and HEAD response planning identical while emitting no media bytes.
-                            call.respondOutputStream(mime, status) { }
+                            call.response.headers.append(HttpHeaders.ContentLength, length.toString())
+                            call.respondOutputStream(mime, HttpStatusCode.OK) { }
                         } catch (error: Exception) {
                             respondApiError(call, HttpStatusCode.InternalServerError, "MEDIA_HEAD_FAILED", error.message ?: "Could not inspect media")
                         } finally {
