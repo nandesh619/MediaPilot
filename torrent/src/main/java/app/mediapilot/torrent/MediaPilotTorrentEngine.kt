@@ -212,7 +212,7 @@ class MediaPilotTorrentEngine(
      * saveDirectory is the downloads root. Every magnet gets a deterministic,
      * isolated child directory so similarly named torrents cannot collide.
      */
-    suspend fun addMagnet(magnetUri: String, saveDirectory: File) = withContext(Dispatchers.IO) {
+    suspend fun addMagnet(magnetUri: String, saveDirectory: File): String = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             check(started) { "Torrent engine is not started" }
             require(magnetUri.startsWith("magnet:?", ignoreCase = true)) { "Invalid magnet URI" }
@@ -232,7 +232,7 @@ class MediaPilotTorrentEngine(
                     }
                     session.download(existing.magnetUri, directory, TorrentFlags.AUTO_MANAGED)
                 }
-                return@withLock
+                return@withLock torrentId
             }
 
             val torrentDirectory = File(saveDirectory, torrentId)
@@ -264,6 +264,7 @@ class MediaPilotTorrentEngine(
                     failure
                 )
             }
+            torrentId
         }
     }
 
