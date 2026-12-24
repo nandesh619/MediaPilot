@@ -158,6 +158,12 @@ class MediaPilotTorrentEngine(
                     }
                     throw IllegalStateException("Unable to read the saved torrent queue", failure)
                 }
+                persistedEntries.forEach { entry ->
+                    runCatching { canonicalTorrentId(entry.magnetUri) }.onFailure { failure ->
+                        recordDiagnostic("Queue entry has an invalid torrent identity · ${entry.id} · " +
+                            (failure.message ?: failure.javaClass.simpleName))
+                    }
+                }
                 val canonicalEntries = canonicalTorrentQueueEntries(
                     persistedEntries,
                     ::canonicalTorrentId
