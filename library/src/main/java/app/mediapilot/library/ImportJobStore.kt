@@ -10,7 +10,7 @@ import android.database.sqlite.SQLiteOpenHelper
  * Small durable import-job journal. SQLite transactions protect state changes
  * across process death; this store deliberately does not perform file I/O.
  */
-class ImportJobStore(context: Context) : ImportJobRepository,
+class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJobStore,
     SQLiteOpenHelper(context.applicationContext, DATABASE_NAME, null, DATABASE_VERSION) {
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -49,6 +49,20 @@ class ImportJobStore(context: Context) : ImportJobRepository,
         require(job.state == ImportJobState.QUEUED) { "New import jobs must start queued." }
         writableDatabase.insertOrThrow(TABLE, null, job.toValues())
         return job
+    }
+
+    /**
+     * Idempotent enqueue for completed torrent scans. A repeated service poll or
+     * process restart must not create duplicate jobs for the same stable file ID.
+     */
+    override fun enqueueIfAbsent(job: ImportJob): Boolean {
+        require(job.sourcePath.isNotBlank()) { "Source path is required." }
+        require(job.destinationTreeUri.isNotBlank()) { "Destination tree URI is required." }
+        require(job.relativePath.isNotBlank()) { "Destination relative path is required." }
+        require(job.state == ImportJobState.QUEUED) { "New import jobs must start queued." }
+        return writableDatabase.insertWithOnConflict(
+            TABLE, null, job.toValues(), SQLiteDatabase.CONFLICT_IGNORE
+        ) != -1L
     }
 
     override fun get(id: String): ImportJob? =
