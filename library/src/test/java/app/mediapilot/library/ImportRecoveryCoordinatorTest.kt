@@ -39,7 +39,8 @@ class ImportRecoveryCoordinatorTest {
         assertTrue(ImportJobStateMachine.canTransition(ImportJobState.VERIFYING, ImportJobState.FINALIZING))
         assertTrue(ImportJobStateMachine.canTransition(ImportJobState.FINALIZING, ImportJobState.COMPLETED))
         assertFalse(ImportJobStateMachine.canTransition(ImportJobState.COPYING, ImportJobState.COMPLETED))
-        assertFalse(ImportJobStateMachine.canTransition(ImportJobState.NEEDS_REVIEW, ImportJobState.COMPLETED))
+        assertTrue(ImportJobStateMachine.canTransition(ImportJobState.NEEDS_REVIEW, ImportJobState.COMPLETED))
+        assertFalse(ImportJobStateMachine.canTransition(ImportJobState.NEEDS_REVIEW, ImportJobState.COPYING))
     }
 
     @Test
