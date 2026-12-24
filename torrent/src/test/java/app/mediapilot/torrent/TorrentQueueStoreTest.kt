@@ -99,11 +99,12 @@ class TorrentQueueStoreTest {
         // Prevent creation of the temporary file. The committed queue must remain untouched.
         val tempAsDirectory = File(temporaryFolder.root, "queue.properties.tmp")
         assertTrue(tempAsDirectory.mkdir())
+        assertTrue(File(tempAsDirectory, "keep").createNewFile())
         try {
             store.upsert(TorrentQueueEntry("new", "magnet:?xt=urn:btih:new", "/downloads/new"))
             fail("Expected the queue write to fail")
-        } catch (expected: java.io.IOException) {
-            // Expected: the write could not open the temporary path as a file.
+        } catch (expected: IllegalStateException) {
+            // Expected: stale-temp recovery refuses to destroy an unexpected non-empty directory.
         }
 
         assertEquals(listOf(original), TorrentQueueStore(file).load())
