@@ -1408,10 +1408,17 @@ class MediaPilotWebService : Service() {
     }
 
     override fun onDestroy() {
-        server?.stop(500, 1000)
+        val stoppingServer = server
         server = null
-        getSharedPreferences("mediapilot", MODE_PRIVATE).edit().putBoolean(RUNNING_PREF, false).apply()
-        super.onDestroy()
+        try {
+            stoppingServer?.stop(500, 1000)
+        } catch (failure: Exception) {
+            android.util.Log.w("MediaPilotWebService", "Web server shutdown reported an error", failure)
+        } finally {
+            getSharedPreferences("mediapilot", MODE_PRIVATE).edit()
+                .putBoolean(RUNNING_PREF, false).apply()
+            super.onDestroy()
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
