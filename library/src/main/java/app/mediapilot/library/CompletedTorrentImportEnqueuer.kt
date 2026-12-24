@@ -27,7 +27,7 @@ class CompletedTorrentImportEnqueuer(
         val root = safeSegment(torrentName).ifBlank { torrentId }
         val files = sourceDirectory.walkTopDown()
             .onEnter { it == sourceDirectory || !it.name.startsWith(".") }
-            .filter { it.isFile && it.canRead() }
+            .filter { it.isFile && it.canRead() && !it.name.startsWith(".") }
             .sortedBy { it.relativeTo(sourceDirectory).invariantSeparatorsPath }
             .toList()
         require(files.isNotEmpty()) { "Completed torrent contains no readable files." }
@@ -51,7 +51,7 @@ class CompletedTorrentImportEnqueuer(
     }
 
     private fun safeSegment(value: String): String =
-        value.map { if (it in charArrayOf('/', '\\\\', ':', '*', '?', '"', '<', '>', '|') || it.code < 32) ' ' else it }
+        value.map { if (it in charArrayOf('/', '\\', ':', '*', '?', '"', '<', '>', '|') || it.code < 32) ' ' else it }
             .joinToString("")
             .replace(Regex("\\s+"), " ")
             .trim()
