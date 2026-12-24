@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.ContentValues
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -39,6 +42,43 @@ class MediaPilotResourceOwnershipStoreTest {
         assertTrue(store.removeOwner("hash-2", OwnedResourceType.DOWNLOAD, "bob"))
         assertFalse(store.hasOwners("hash-2", OwnedResourceType.DOWNLOAD))
         store.close()
+        context.deleteDatabase("mediapilot_resource_ownership.db")
+    }
+
+
+    @Test fun ownershipAttachWaitsForAtomicRemovalDecision() {
+        context.deleteDatabase("mediapilot_resource_ownership.db")
+        val first = MediaPilotResourceOwnershipStore(context)
+        val second = MediaPilotResourceOwnershipStore(context)
+        first.assign("hash-lock", OwnedResourceType.DOWNLOAD, "alice")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val attached = AtomicBoolean(false)
+        val remover = Thread {
+            first.withResourceLock {
+                first.removeOwner("hash-lock", OwnedResourceType.DOWNLOAD, "alice")
+                entered.countDown()
+                release.await(2, TimeUnit.SECONDS)
+                assertFalse(first.hasOwners("hash-lock", OwnedResourceType.DOWNLOAD))
+            }
+        }
+        val requester = Thread {
+            entered.await(2, TimeUnit.SECONDS)
+            second.assign("hash-lock", OwnedResourceType.DOWNLOAD, "bob")
+            attached.set(true)
+        }
+        remover.start()
+        requester.start()
+        assertTrue(entered.await(2, TimeUnit.SECONDS))
+        Thread.sleep(50)
+        assertFalse("new owner must not attach during the removal decision", attached.get())
+        release.countDown()
+        remover.join(2_000)
+        requester.join(2_000)
+        assertTrue(attached.get())
+        assertEquals(setOf("bob"), second.ownersOf("hash-lock", OwnedResourceType.DOWNLOAD))
+        first.close()
+        second.close()
         context.deleteDatabase("mediapilot_resource_ownership.db")
     }
 
