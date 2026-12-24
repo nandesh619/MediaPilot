@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import app.mediapilot.library.ImportJobStore
+import app.mediapilot.library.ImportRecoveryCoordinator
 import app.mediapilot.torrent.MediaPilotTorrentEngine
 import app.mediapilot.torrent.TorrentQueueStore
 import kotlinx.coroutines.CancellationException
@@ -38,6 +39,7 @@ class MediaPilotTorrentService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification())
         foregroundActive = true
         importJobStore = ImportJobStore(this)
+        val importRecovery = ImportRecoveryCoordinator(this, importJobStore)
         val currentEngine = MediaPilotTorrentEngine(
             queueStore = TorrentQueueStore(java.io.File(filesDir, "torrent-queue.properties")),
             resumeStore = app.mediapilot.torrent.TorrentResumeStore(java.io.File(filesDir, "torrent-resume"))
@@ -49,6 +51,10 @@ class MediaPilotTorrentService : Service() {
             // transient start/monitoring failures without reopening the SQLite store.
             try {
                 importJobStore.recoverInterruptedJobs()
+                val summary = importRecovery.runOnce()
+                if (summary.needsReview > 0 || summary.failed > 0) {
+                    updateNotificationText("Import recovery: ${summary.needsReview} need review, ${summary.failed} retrying")
+                }
             } catch (failure: Exception) {
                 updateNotificationText("Import recovery needs attention: " +
                     (failure.message ?: failure.javaClass.simpleName))
@@ -56,6 +62,7 @@ class MediaPilotTorrentService : Service() {
 
             var retryDelayMs = INITIAL_RETRY_DELAY_MS
             var lastResumeSaveAt = 0L
+            var lastImportRecoveryAt = System.currentTimeMillis()
             var healthySince = 0L
             while (currentCoroutineContext().isActive) {
                 try {
@@ -83,6 +90,14 @@ class MediaPilotTorrentService : Service() {
                         if (now - lastResumeSaveAt >= RESUME_SAVE_INTERVAL_MS) {
                             currentEngine.saveResumeData()
                             lastResumeSaveAt = now
+                        }
+                        if (now - lastImportRecoveryAt >= IMPORT_RECOVERY_INTERVAL_MS) {
+                            runCatching { importRecovery.runOnce() }
+                                .onFailure { recoveryFailure ->
+                                    updateNotificationText("Import recovery needs attention: " +
+                                        (recoveryFailure.message ?: recoveryFailure.javaClass.simpleName))
+                                }
+                            lastImportRecoveryAt = now
                         }
                         delay(MONITOR_INTERVAL_MS)
                     }
@@ -206,6 +221,7 @@ class MediaPilotTorrentService : Service() {
         private const val NOTIFICATION_ID = 4102
         private const val MONITOR_INTERVAL_MS = 1_000L
         private const val RESUME_SAVE_INTERVAL_MS = 60_000L
+        private const val IMPORT_RECOVERY_INTERVAL_MS = 30_000L
         private const val INITIAL_RETRY_DELAY_MS = 2_000L
         private const val MAX_RETRY_DELAY_MS = 60_000L
         private const val HEALTHY_RESET_INTERVAL_MS = 30_000L
