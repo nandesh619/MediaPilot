@@ -33,6 +33,7 @@ import app.mediapilot.server.MediaPilotSession
 import app.mediapilot.server.MediaPilotPrincipal
 import app.mediapilot.library.NsfwClassification
 import app.mediapilot.server.MediaPilotAccessPolicy
+import app.mediapilot.server.MediaPilotCatalogAccessPolicy
 import androidx.documentfile.provider.DocumentFile
 import android.net.Uri
 import android.os.StatFs
