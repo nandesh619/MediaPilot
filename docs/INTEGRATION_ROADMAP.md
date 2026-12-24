@@ -63,3 +63,29 @@ The current `feature/native-indexer-transport` branch already contains the subst
 ## Duplicate-merge rule
 
 Before merging any outstanding PR, compare its head against this integration branch and inspect changed files. If its implementation is already present, close it as already incorporated only after verifying its unique commits contain no additional changes. Do not merge a stacked PR solely because it remains open.
+
+
+## Stability-first phase (approved 2026-12-25)
+
+The next development phase is stability-first. Do not start broad new product features until the current integration candidate has a clean regression baseline.
+
+### Immediate verified status
+- **PR #56 — optional persistent device login:** its exact head commit `ad3aa19b4592abd96517bf6633f336fc013b4b6e` passed Android CI Build #504. Unit tests, debug APK build, build naming and artifact upload all succeeded. PR remains open/draft and has not been merged.
+- **PR #54 — native indexer transport:** Build #501 passed on retry. Keep the earlier Robolectric artifact-fetch IOException on the watch list; do not suppress those tests.
+- **PR #53 — host monitoring:** Build #491 passed. Physical Realme Pad validation remains required.
+- **PR #55:** documentation-only integration roadmap; keep it separate from product feature changes.
+
+### Stability gates, in order
+1. Establish a fresh full CI run on the exact integration candidate SHA and retain the build artifact.
+2. Run account/session regression tests, including persistent login enabled/disabled, force-close restoration, logout revocation, disabled-account revocation and Root/Normal/Restricted cross-account API denial tests.
+3. Run storage/import regression tests for SAF permission loss, reconnect, interrupted copy, hash verification and source preservation. Keep physical microSD/USB checks as explicit device gates.
+4. Run streaming regression tests for authorization, byte ranges (200/206/416), seeking and SAF read errors.
+5. Run Discover-to-download contract tests for resolution/audio filters, automatic release selection and NSFW role restrictions.
+6. Run provider transport tests for cookies, retry limits, timeout, HTTP error handling and challenge detection. Add deterministic local HTTP test fixtures rather than relying on public indexers in unit tests.
+7. Only after all software gates pass, produce a release-candidate APK and perform Realme Pad acceptance tests.
+
+### Change control
+- No PR merges, closures or branch deletions are authorized by this roadmap.
+- Do not claim device verification from CI.
+- Do not bypass failing tests. Separate reproducible code failures from transient dependency-fetch failures and retain logs.
+- Every follow-up change should be a small, reviewable PR with a CI run on its exact head SHA.
