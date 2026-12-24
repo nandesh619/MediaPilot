@@ -155,16 +155,31 @@ class MediaPilotAccountStore(context: Context) :
             arrayOf(MediaPilotCredentialSecurity.fingerprintSessionToken(token))) == 1
     }
 
+    @Synchronized
     fun updateAccountAccess(accountId: String, enabled: Boolean, nsfwAllowed: Boolean): Boolean {
-        val account = getAccount(accountId) ?: return false
-        val values = ContentValues().apply {
-            put("enabled", if (enabled) 1 else 0)
-            put("nsfw_allowed", if (account.role == MediaPilotRole.RESTRICTED_USER) 0 else if (nsfwAllowed) 1 else 0)
-            put("updated_at", System.currentTimeMillis())
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val account = getAccount(accountId) ?: return false
+            if (account.role == MediaPilotRole.ROOT && !enabled) {
+                val activeRoots = db.rawQuery(
+                    "SELECT COUNT(*) FROM accounts WHERE role = ? AND enabled = 1",
+                    arrayOf(MediaPilotRole.ROOT.name)
+                ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+                check(activeRoots > 1) { "Cannot disable the last active Root account." }
+            }
+            val values = ContentValues().apply {
+                put("enabled", if (enabled) 1 else 0)
+                put("nsfw_allowed", if (account.role == MediaPilotRole.NORMAL_USER && nsfwAllowed) 1 else 0)
+                put("updated_at", System.currentTimeMillis())
+            }
+            val changed = db.update("accounts", values, "id = ?", arrayOf(accountId)) == 1
+            if (changed && !enabled) revokeAllSessions(accountId)
+            db.setTransactionSuccessful()
+            return changed
+        } finally {
+            db.endTransaction()
         }
-        val changed = writableDatabase.update("accounts", values, "id = ?", arrayOf(accountId)) == 1
-        if (changed && !enabled) revokeAllSessions(accountId)
-        return changed
     }
 
     fun getAccount(id: String): MediaPilotAccount? =
