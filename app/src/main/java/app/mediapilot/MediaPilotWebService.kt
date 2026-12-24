@@ -71,7 +71,7 @@ class MediaPilotWebService : Service() {
 
         startForeground(NOTIFICATION_ID, buildNotification())
         if (server == null) {
-            server = embeddedServer(CIO, host = "0.0.0.0", port = PORT) {
+            server = runCatching { embeddedServer(CIO, host = "0.0.0.0", port = PORT) {
                 routing {
                     get("/") { call.respondText(assets.open("mediapilot-web.html").bufferedReader().use { it.readText() }, ContentType.Text.Html) }
 
@@ -1163,7 +1163,13 @@ class MediaPilotWebService : Service() {
                         call.respondText(JSONObject().put("api_version", "v1").put("entries", rows).toString(), ContentType.Application.Json)
                     }
                 }
-            }.start(wait = false)
+            }.start(wait = false) }.getOrElse { failure ->
+                android.util.Log.e("MediaPilotWebService", "Web server failed to start", failure)
+                getSharedPreferences("mediapilot", MODE_PRIVATE).edit().putBoolean(RUNNING_PREF, false).apply()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
             getSharedPreferences("mediapilot", MODE_PRIVATE).edit().putBoolean(RUNNING_PREF, true).apply()
         }
         return START_STICKY
