@@ -48,12 +48,12 @@ class TorrentQueueStore(private val file: File) {
             require(seenIds.add(id.lowercase())) {
                 "Torrent queue contains duplicate torrent id: $id"
             }
-            val pausedValue = properties.getProperty(prefix + "paused")
-                ?: error("Torrent queue entry $index is missing its paused state")
+            val pausedValue = properties.getProperty(prefix + "paused") ?: "false"
             require(pausedValue == "true" || pausedValue == "false") {
                 "Torrent queue entry $index has an invalid paused state"
             }
-            val addedAt = properties.getProperty(prefix + "addedAt")?.toLongOrNull()
+            val rawAddedAt = properties.getProperty(prefix + "addedAt")
+            val addedAt = if (rawAddedAt == null) 0L else rawAddedAt.toLongOrNull()
                 ?: error("Torrent queue entry $index has an invalid addedAt timestamp")
             require(addedAt >= 0L) { "Torrent queue entry $index has a negative addedAt timestamp" }
             TorrentQueueEntry(
