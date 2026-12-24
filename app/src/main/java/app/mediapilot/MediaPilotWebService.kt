@@ -40,6 +40,9 @@ import app.mediapilot.server.OwnedResourceType
 import androidx.documentfile.provider.DocumentFile
 import android.net.Uri
 import android.os.StatFs
+import android.app.ActivityManager
+import android.os.Environment
+import kotlin.math.max
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -787,11 +790,44 @@ class MediaPilotWebService : Service() {
                     get("/api/v1/health") {
                         if (!requireAuthorization(call)) return@get
                         val engine = MediaPilotTorrentService.engine
+                        val memoryManager = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+                        val memoryInfo = ActivityManager.MemoryInfo()
+                        memoryManager.getMemoryInfo(memoryInfo)
+                        val runtime = Runtime.getRuntime()
+                        val appUsedMemory = max(0L, runtime.totalMemory() - runtime.freeMemory())
+                        val cpu = readCpuUsagePercent()
+                        val storageStat = StatFs(filesDir.absolutePath)
+                        val volumes = JSONArray()
+                        getExternalFilesDirs(null).forEachIndexed { index, directory ->
+                            val removable = directory != null && Environment.isExternalStorageRemovable(directory)
+                            val mounted = directory != null && directory.exists() && directory.canRead()
+                            val row = JSONObject()
+                                .put("kind", if (removable) "removable" else if (index == 0) "primary_external" else "external")
+                                .put("state", if (directory == null) "unavailable" else if (mounted) "mounted" else "disconnected")
+                                .put("available", mounted)
+                                .put("path_available", directory != null)
+                            if (mounted && directory != null) {
+                                runCatching {
+                                    val stat = StatFs(directory.absolutePath)
+                                    row.put("total_bytes", stat.totalBytes).put("available_bytes", stat.availableBytes)
+                                }
+                            }
+                            volumes.put(row)
+                        }
                         call.respondText(
                             JSONObject().put("api_version", "v1").put("service", "mediapilot")
                                 .put("status", if (engine?.isStarted() == true) "running" else "starting")
                                 .put("torrent_engine_started", engine?.isStarted() == true)
-                                .put("timestamp", System.currentTimeMillis()).toString(),
+                                .put("timestamp", System.currentTimeMillis())
+                                .put("cpu", JSONObject().put("usage_percent", cpu ?: JSONObject.NULL))
+                                .put("memory", JSONObject().put("app_used_bytes", appUsedMemory)
+                                    .put("app_max_bytes", runtime.maxMemory())
+                                    .put("system_available_bytes", memoryInfo.availMem)
+                                    .put("system_total_bytes", memoryInfo.totalMem))
+                                .put("storage", JSONObject().put("total_bytes", storageStat.totalBytes)
+                                    .put("available_bytes", storageStat.availableBytes)
+                                    .put("used_bytes", storageStat.totalBytes - storageStat.availableBytes))
+                                .put("volumes", volumes).toString(),
                             ContentType.Application.Json
                         )
                     }
@@ -1301,6 +1337,27 @@ class MediaPilotWebService : Service() {
         } catch (error: Exception) {
             call.respond(HttpStatusCode.BadGateway, error.message ?: "TMDB request failed")
         }
+    }
+
+    private fun readCpuUsagePercent(): Double? {
+        return runCatching {
+            val values = File("/proc/stat").bufferedReader().useLines { lines ->
+                val first = lines.first { it.startsWith("cpu ") }.trim().split(Regex("\\s+")).drop(1).map { it.toLong() }
+                val idle = first[3] + (first.getOrNull(4) ?: 0L)
+                val total = first.sum()
+                idle to total
+            }
+            val prefs = getSharedPreferences("mediapilot_health", MODE_PRIVATE)
+            val previousIdle = prefs.getLong("cpu_idle", -1L)
+            val previousTotal = prefs.getLong("cpu_total", -1L)
+            prefs.edit().putLong("cpu_idle", values.first).putLong("cpu_total", values.second).apply()
+            if (previousIdle < 0 || previousTotal < 0) null
+            else {
+                val totalDelta = values.second - previousTotal
+                val idleDelta = values.first - previousIdle
+                if (totalDelta <= 0) null else ((1.0 - idleDelta.toDouble() / totalDelta) * 100.0).coerceIn(0.0, 100.0)
+            }
+        }.getOrNull()
     }
 
     private fun serverSettingsPreferences() =
