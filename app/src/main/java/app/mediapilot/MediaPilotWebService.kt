@@ -396,7 +396,11 @@ class MediaPilotWebService : Service() {
 
     private suspend fun requireAuthorization(call: ApplicationCall): Boolean {
         if (authorized(call.request.headers["X-MediaPilot-Token"])) return true
-        call.respond(HttpStatusCode.Unauthorized, "Unauthorized")
+        if (call.request.path().startsWith("/api/v1/")) {
+            respondApiError(call, HttpStatusCode.Unauthorized, "UNAUTHORIZED", "A valid MediaPilot access token is required")
+        } else {
+            call.respond(HttpStatusCode.Unauthorized, "Unauthorized")
+        }
         return false
     }
 
