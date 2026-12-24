@@ -69,3 +69,17 @@ Protected routes accept Bearer sessions, while the legacy token remains a Root-e
 - Direct magnet injection is Root-only. Normal/Restricted user requests must use the metadata-verified automatic request path.
 - Non-Root release searches and automatic download requests require a TMDB id; the server fetches the TMDB record and denies NSFW titles when the account lacks permission.
 - Root account creation and access management still require a real Root Bearer session. The old shared token is not accepted by the account-admin endpoints.
+
+## Browser account experience
+
+The MediaPilot website is the primary account interface. It uses the account API and browser-tab session storage:
+- First-run setup checks a public endpoint that reveals only whether Root enrollment has happened.
+- Initial Root enrollment requires the existing owner-held legacy token once. The website sends it only to the enrollment endpoint and does not persist it.
+- Sign-in uses username/password and receives a Bearer session. The website stores the session in sessionStorage, not localStorage, and validates it with GET /api/v1/auth/me on page load.
+- Logout revokes the server session and clears browser session state.
+- Root sees administration, indexer, system and user-management navigation. Root can create Normal/Restricted accounts, disable accounts, and control NSFW permission for Normal accounts.
+- Restricted users never receive NSFW navigation. Normal users see it only when server-side NSFW permission is enabled.
+- Normal and Restricted accounts are not shown the shared download queue or Root-only diagnostics/storage/indexer controls until per-user queue ownership and isolation are implemented.
+- Protected website APIs use Bearer sessions. The website does not save or use the legacy shared owner token after first-time enrollment.
+
+The public GET /api/v1/auth/status endpoint returns only whether a Root account exists. It does not return account details or secrets.
