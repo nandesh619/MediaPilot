@@ -32,7 +32,8 @@ class HtmlTorrentProvider(
     private val searchUrl: (MediaQuery) -> String,
     private val selectors: Selectors,
     private val connectTimeoutMillis: Int = 7_000,
-    private val userAgent: String = DEFAULT_USER_AGENT,\n    private val httpClient: NativeIndexerHttpClient = NativeIndexerHttpClient(userAgent, connectTimeoutMillis),
+    private val userAgent: String = DEFAULT_USER_AGENT,
+    private val httpClient: NativeIndexerHttpClient = NativeIndexerHttpClient(userAgent, connectTimeoutMillis),
 ) : TorrentProvider {
 
     data class Selectors(
