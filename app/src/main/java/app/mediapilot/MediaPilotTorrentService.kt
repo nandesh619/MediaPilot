@@ -37,6 +37,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
 
 /**
  * Process-lifetime owner for the libtorrent session. The Activity only observes
@@ -57,13 +58,32 @@ class MediaPilotTorrentService : Service() {
         val completedImportEnqueuer = CompletedTorrentImportEnqueuer(
             CompletedImportJobStore { job -> importJobStore.enqueueIfAbsent(job) }
         )
-        val currentEngine = MediaPilotTorrentEngine(
-            queueStore = TorrentQueueStore(java.io.File(filesDir, "torrent-queue.properties")),
-            resumeStore = app.mediapilot.torrent.TorrentResumeStore(java.io.File(filesDir, "torrent-resume"))
-        )
-        engine = currentEngine
-
         serviceScope.launch {
+            // A previous Service instance may still be shutting down libtorrent on
+            // its dedicated thread. Never construct a replacement SessionManager
+            // until that owner has completed shutdown and released the process slot.
+            val previousShutdownFinished = withContext(Dispatchers.IO) {
+                shutdownCoordinator.awaitPreviousShutdown(SERVICE_SHUTDOWN_WAIT_MS)
+            }
+            if (!previousShutdownFinished) {
+                updateNotificationText(
+                    "Torrent engine shutdown is still running. Restart MediaPilot after it finishes."
+                )
+                return@launch
+            }
+            val currentEngine = synchronized(MediaPilotTorrentService::class.java) {
+                if (engine != null) null else MediaPilotTorrentEngine(
+                    queueStore = TorrentQueueStore(java.io.File(filesDir, "torrent-queue.properties")),
+                    resumeStore = app.mediapilot.torrent.TorrentResumeStore(java.io.File(filesDir, "torrent-resume"))
+                ).also { engine = it }
+            }
+            if (currentEngine == null) {
+                updateNotificationText(
+                    "Previous torrent engine did not shut down cleanly. A second native session was blocked."
+                )
+                return@launch
+            }
+
             // Recover the journal once. The engine itself can then be restarted after
             // transient start/monitoring failures without reopening the SQLite store.
             try {
@@ -312,36 +332,47 @@ class MediaPilotTorrentService : Service() {
         if (currentEngine != null) {
             // Never block Android's main thread in Service.onDestroy(). Keep shutdown
             // on a dedicated thread so fast-resume alerts can be collected without ANR risk.
-            Thread({
-                val stopped = runCatching {
-                    runBlocking(Dispatchers.IO) {
-                        withTimeoutOrNull(SERVICE_SHUTDOWN_TIMEOUT_MS) {
-                            currentEngine.stop()
-                            true
-                        } ?: false
+            val shutdownThread = Thread({
+                try {
+                    val stopped = runCatching {
+                        runBlocking(Dispatchers.IO) {
+                            withTimeoutOrNull(SERVICE_SHUTDOWN_TIMEOUT_MS) {
+                                currentEngine.stop()
+                                true
+                            } ?: false
+                        }
+                    }.getOrElse { failure ->
+                        android.util.Log.e(
+                            "MediaPilotTorrentService",
+                            "Torrent engine shutdown failed",
+                            failure
+                        )
+                        false
                     }
-                }.getOrElse { failure ->
-                    android.util.Log.e(
-                        "MediaPilotTorrentService",
-                        "Torrent engine shutdown failed",
-                        failure
-                    )
-                    false
-                }
-                if (stopped) {
-                    synchronized(MediaPilotTorrentService::class.java) {
-                        if (engine === currentEngine) engine = null
+                    if (stopped) {
+                        synchronized(MediaPilotTorrentService::class.java) {
+                            if (engine === currentEngine) engine = null
+                        }
+                    } else {
+                        android.util.Log.e(
+                            "MediaPilotTorrentService",
+                            "Torrent engine shutdown did not complete within the bounded timeout; " +
+                                "retaining the engine reference and blocking replacement sessions"
+                        )
                     }
-                } else {
-                    android.util.Log.e(
-                        "MediaPilotTorrentService",
-                        "Torrent engine shutdown did not complete within the bounded timeout; " +
-                            "retaining the engine reference for diagnostics"
-                    )
+                } finally {
+                    shutdownCoordinator.completeShutdown(Thread.currentThread())
                 }
             }, "MediaPilot-engine-shutdown").apply {
                 isDaemon = false
-                start()
+            }
+            if (shutdownCoordinator.registerShutdown(shutdownThread)) {
+                shutdownThread.start()
+            } else {
+                android.util.Log.e(
+                    "MediaPilotTorrentService",
+                    "A previous torrent shutdown is still registered; refusing overlapping shutdown"
+                )
             }
         }
         super.onDestroy()
@@ -414,7 +445,10 @@ class MediaPilotTorrentService : Service() {
         private const val IMPORT_RECOVERY_INTERVAL_MS = 30_000L
         private const val HEALTHY_RESET_INTERVAL_MS = 30_000L
         private const val SERVICE_SHUTDOWN_TIMEOUT_MS = 10_000L
+        private const val SERVICE_SHUTDOWN_WAIT_MS = 30_000L
         const val KEEP_IDLE_SERVICE_PREF = "keep_torrent_service_idle"
+
+        private val shutdownCoordinator = TorrentEngineShutdownCoordinator()
 
         @Volatile
         var engine: MediaPilotTorrentEngine? = null
