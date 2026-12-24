@@ -106,6 +106,9 @@ class MainActivity : ComponentActivity() {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 8788)
         }
         ContextCompat.startForegroundService(this, Intent(this, MediaPilotTorrentService::class.java))
+        // The web dashboard is the primary administration surface. Start it while
+        // the launcher activity is foregrounded so Android permits the FGS start.
+        ContextCompat.startForegroundService(this, Intent(this, MediaPilotWebService::class.java))
         val webToken = prefs.getString(MediaPilotWebService.TOKEN_PREF, null)
             ?: UUID.randomUUID().toString().replace("-", "").also {
                 prefs.edit().putString(MediaPilotWebService.TOKEN_PREF, it).apply()
@@ -810,7 +813,7 @@ private fun BoxPosterPlaceholder() {
 @Composable
 private fun EmptyStateScreen(title: String, message: String, modifier: Modifier = Modifier) {
     Column(
-        modifier = modifier.fillMaxSize().padding(24.dp),
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(title, style = MaterialTheme.typography.headlineMedium)
@@ -1034,9 +1037,22 @@ private fun TitleDetailsScreen(
 }
 
 private fun getLanAddress(): String = try {
-    NetworkInterface.getNetworkInterfaces().toList()
-        .flatMap { it.inetAddresses.toList() }
-        .filterIsInstance<Inet4Address>()
-        .firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
-        ?.hostAddress ?: "tablet-ip"
-} catch (_: Exception) { "tablet-ip" }
+    // Prefer the active Wi-Fi interface. The previous implementation selected
+    // the first private IPv4 address, which can be stale or belong to another
+    // interface (VPN, bridge, or hotspot).
+    fun addressFor(name: String): String? =
+        NetworkInterface.getByName(name)?.inetAddresses?.toList()
+            ?.filterIsInstance<Inet4Address>()
+            ?.firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
+            ?.hostAddress
+
+    addressFor("wlan0")
+        ?: NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback && it.name !in setOf("lo", "dummy0") }
+            .sortedBy { if (it.name.startsWith("wlan")) 0 else 1 }
+            .flatMap { it.inetAddresses.toList() }
+            .filterIsInstance<Inet4Address>()
+            .firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
+            ?.hostAddress
+        ?: "tablet-ip"
+} catch (_: Exception) { "tablet-ip" } catch (_: Exception) { "tablet-ip" }
