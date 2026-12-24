@@ -32,7 +32,7 @@ class HtmlTorrentProvider(
     private val searchUrl: (MediaQuery) -> String,
     private val selectors: Selectors,
     private val connectTimeoutMillis: Int = 7_000,
-    private val userAgent: String = DEFAULT_USER_AGENT,
+    private val userAgent: String = DEFAULT_USER_AGENT,\n    private val httpClient: NativeIndexerHttpClient = NativeIndexerHttpClient(userAgent, connectTimeoutMillis),
 ) : TorrentProvider {
 
     data class Selectors(
@@ -144,12 +144,10 @@ class HtmlTorrentProvider(
             leechers = selectors.leechers?.let { row.selectFirst(it)?.text()?.let(::parseCount) },
         )
 
-    private suspend fun fetchDocument(url: String): Document = withContext(Dispatchers.IO) {
-        val document = Jsoup.connect(url).userAgent(userAgent).timeout(connectTimeoutMillis).get()
-        if (CloudflareChallengeDetector.isChallenge(document)) {
-            throw CloudflareChallengeException(displayName)
-        }
-        document
+    private suspend fun fetchDocument(url: String): Document {
+        val document = Jsoup.parse(httpClient.getBody(url), url)
+        if (CloudflareChallengeDetector.isChallenge(document)) throw CloudflareChallengeException(displayName)
+        return document
     }
 
     private fun parseCount(raw: String): Int? =
