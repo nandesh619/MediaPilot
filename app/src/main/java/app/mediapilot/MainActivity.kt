@@ -216,10 +216,10 @@ private fun MediaPilotApp(
         },
         bottomBar = {
             NavigationBar(containerColor = Color(0xFF1D2E4B)) {
-                listOf("Discover", "Library", "Downloads", "Logs", "Settings").forEachIndexed { index, label ->
+                listOf("Discover", "Library", "Downloads", "NSFW", "Logs", "Settings").forEachIndexed { index, label ->
                     NavigationBarItem(
                         selected = selectedTab == index,
-                        onClick = { selectedTab = index },
+                        onClick = { if (index == 3) { nsfwPasswordEntry = ""; nsfwPasswordError = null; if (!nsfwPasswordConfigured) { selectedTab = 5; android.widget.Toast.makeText(context, "Set an NSFW password in Settings first.", android.widget.Toast.LENGTH_LONG).show() } else showNsfwPassword = true } else { if (selectedTab == 3) nsfwUnlocked = false; selectedTab = index } },
                         icon = {},
                         label = { Text(label) }
                     )
