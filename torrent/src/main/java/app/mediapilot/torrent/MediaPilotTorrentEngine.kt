@@ -433,29 +433,50 @@ class MediaPilotTorrentEngine(
             check(handle.status(TorrentHandle.QUERY_NAME).isFinished()) {
                 "Cannot release an incomplete torrent."
             }
-            handle.pause()
-            session.remove(handle)
+            val queuedEntry = queueStore.load().firstOrNull { it.id.equals(id, true) }
+                ?: error("Completed torrent is missing its durable queue entry")
+            // Commit removal from the durable registry first. If the process dies
+            // after this point, restart cannot resurrect the released torrent.
+            // If native removal fails in-process, restore the queue record.
             queueStore.remove(id)
-            resumeStore.delete(id)
-            restoreFailures.remove(id)
-            progressMarks.remove(id)
-            true
+            try {
+                handle.pause()
+                session.remove(handle)
+                resumeStore.delete(id)
+                restoreFailures.remove(id)
+                progressMarks.remove(id)
+                true
+            } catch (failure: Exception) {
+                runCatching { queueStore.upsert(queuedEntry) }
+                    .onFailure { rollback -> failure.addSuppressed(rollback) }
+                throw failure
+            }
         }
     }
 
     suspend fun remove(id: String, deleteFiles: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             val handle = findHandleLocked(id) ?: return@withLock false
-            if (deleteFiles) {
-                session.remove(handle, SessionHandle.DELETE_FILES)
-                resumeStore.delete(id)
-            } else {
-                session.remove(handle)
-            }
+            val queuedEntry = queueStore.load().firstOrNull { it.id.equals(id, true) }
+                ?: error("Torrent is missing its durable queue entry")
+            // Durable intent is removed before native session mutation so a crash
+            // cannot leave an active torrent that reappears on the next start.
             queueStore.remove(id)
-            restoreFailures.remove(id)
-            progressMarks.remove(id)
-            true
+            try {
+                if (deleteFiles) {
+                    session.remove(handle, SessionHandle.DELETE_FILES)
+                    resumeStore.delete(id)
+                } else {
+                    session.remove(handle)
+                }
+                restoreFailures.remove(id)
+                progressMarks.remove(id)
+                true
+            } catch (failure: Exception) {
+                runCatching { queueStore.upsert(queuedEntry) }
+                    .onFailure { rollback -> failure.addSuppressed(rollback) }
+                throw failure
+            }
         }
     }
 
