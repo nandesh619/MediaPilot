@@ -144,8 +144,9 @@ class MediaPilotWebService : Service() {
                         }
                         try {
                             val mediaType = if (type == "movie") MediaType.MOVIE else MediaType.TV
+                            val enabledIds = enabledIndexerIds()
                             val providers = IndexerCatalog.builtIn().providersFor(category)
-                                .filter { mediaType in it.supportedMedia }
+                                .filter { it.id in enabledIds && mediaType in it.supportedMedia }
                             val coordinator = ProviderSearchCoordinator(providers)
                             val found = mutableListOf<ProviderResult>()
                             val health = JSONArray()
@@ -209,8 +210,9 @@ class MediaPilotWebService : Service() {
                                     return@post
                                 }
                             val mediaType = if (type == "movie") MediaType.MOVIE else MediaType.TV
+                            val enabledIds = enabledIndexerIds()
                             val providers = IndexerCatalog.builtIn().providersFor(category)
-                                .filter { mediaType in it.supportedMedia }
+                                .filter { it.id in enabledIds && mediaType in it.supportedMedia }
                             val coordinator = ProviderSearchCoordinator(providers)
                             val found = mutableListOf<ProviderResult>()
                             coordinator.search(MediaQuery(title, year, mediaType)).collect { event ->
@@ -326,13 +328,52 @@ class MediaPilotWebService : Service() {
                                 .put("media_type", if (item.mediaType == MediaType.MOVIE) "movie" else "tv")
                                 .put("free", item.isFree)
                                 .put("requires_authentication", item.requiresAuthentication)
-                                .put("enabled", item.isFree && !item.requiresAuthentication)
-                                .put("health", "not_checked"))
+                                 .put("enabled", indexerPreferences().getBoolean("enabled_" + item.id, item.isFree && !item.requiresAuthentication))
+                                .put("health", indexerPreferences().getString("health_" + item.id, "not_checked"))
+                                .put("last_checked", indexerPreferences().getLong("checked_" + item.id, 0L))
+                                .put("last_error", indexerPreferences().getString("error_" + item.id, "")))
                         }
                         call.respondText(
                             JSONObject().put("api_version", "v1").put("indexers", rows).toString(),
                             ContentType.Application.Json
                         )
+                    }
+                    post("/api/v1/indexers/{id}/enabled") {
+                        if (!requireAuthorization(call)) return@post
+                        val id = call.parameters["id"].orEmpty()
+                        val known = IndexerCatalog.builtIn().descriptors().any { it.id == id }
+                        if (!known) {
+                            respondApiError(call, HttpStatusCode.NotFound, "INDEXER_NOT_FOUND", "Unknown indexer id")
+                            return@post
+                        }
+                        val body = JSONObject(call.receiveText())
+                        if (!body.has("enabled")) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "MISSING_ENABLED", "Provide enabled=true or false")
+                            return@post
+                        }
+                        val enabled = body.optBoolean("enabled")
+                        indexerPreferences().edit().putBoolean("enabled_" + id, enabled).apply()
+                        call.respondText(JSONObject().put("api_version", "v1").put("id", id).put("enabled", enabled).toString(), ContentType.Application.Json)
+                    }
+                    post("/api/v1/indexers/test") {
+                        if (!requireAuthorization(call)) return@post
+                        val catalog = IndexerCatalog.builtIn()
+                        val prefs = indexerPreferences()
+                        val providers = catalog.providers().filter { prefs.getBoolean("enabled_" + it.id, true) }
+                        val coordinator = ProviderSearchCoordinator(providers, timeoutMillis = 10000)
+                        val statuses = JSONArray()
+                        coordinator.search(MediaQuery("MediaPilotHealthCheck", mediaType = MediaType.MOVIE)).collect { event ->
+                            if (event is ProviderSearchEvent.Finished) {
+                                val status = event.status
+                                prefs.edit()
+                                    .putString("health_" + status.providerId, status.health.name.lowercase())
+                                    .putLong("checked_" + status.providerId, System.currentTimeMillis())
+                                    .putString("error_" + status.providerId, status.lastError ?: "")
+                                    .apply()
+                                statuses.put(JSONObject().put("id", status.providerId).put("health", status.health.name.lowercase()).put("error", status.lastError ?: JSONObject.NULL))
+                            }
+                        }
+                        call.respondText(JSONObject().put("api_version", "v1").put("checked_at", System.currentTimeMillis()).put("results", statuses).toString(), ContentType.Application.Json)
                     }
                     get("/api/v1/health") {
                         if (!requireAuthorization(call)) return@get
