@@ -1,36 +1,60 @@
 # MediaPilot
 
-Native Android media discovery and download automation.
+MediaPilot is a native Android media automation server with a browser-based management interface. The Android app is the always-on host; the web UI is the main management client.
 
-MediaPilot is a standalone Kotlin/Jetpack Compose app for discovering movies and TV, selecting releases, managing torrent downloads, organizing media, and requesting Jellyfin library refreshes.
+The target host is the rooted Realme Pad (Android 13). MediaPilot is independent of Haven and does not require Docker, Linux, Jellyfin, or a separate PC server.
 
-## V1 scope
+## Architecture
 
-- Built-in movie and TV torrent providers; no mandatory Prowlarr or Jackett.
-- TMDB metadata and release-quality selection.
-- Magnet links and `.torrent` imports.
-- libtorrent4j-based download engine with persistent queue and resume support.
-- SAF-based removable-storage destinations, with internal staging for active downloads.
-- Jellyfin server integration; playback remains in the official Jellyfin client.
+- **Android server:** Kotlin app hosting the Ktor LAN API, torrent engine, persistent state, scheduler, indexers, library catalogue and storage integration.
+- **Web management client:** served by the Android host and used for discovery, library, downloads, wanted items, indexers, accounts and settings.
+- **TV playback client:** Kodi is a separate client. MediaPilot's responsibility is the server-side library and HTTP streaming contract required for Direct Play and seeking; Kodi itself is not developed inside this repository.
+- **Playback:** Direct Play is the initial target. Server-side transcoding is not part of the current scope.
 
-## Modules
+## Main capabilities
+
+- TMDB-backed movie and TV search and Seerr-style Discover filters.
+- One built-in indexer pool for Movies, TV and NSFW categories.
+- Resolution and title-aware audio-language release matching.
+- Automatic release selection and persistent wanted-title monitoring.
+- libtorrent-based downloads, foreground service, durable queue and resume snapshots.
+- SAF library-folder selection for internal, microSD and USB-attached storage.
+- Completed-torrent import jobs, verified file movement, conservative rename planning and library catalogue.
+- Account roles: Root, Normal User and Restricted User, with server-side NSFW authorization.
+- Authenticated library browsing and HTTP byte-range media streaming.
+
+## Gradle modules
 
 | Module | Responsibility |
 | --- | --- |
-| `:app` | Compose UI, navigation, application wiring |
-| `:core` | Domain models, Room, DataStore, download state |
-| `:tmdb` | TMDB client, release parsing and quality scoring |
-| `:providers` | Built-in torrent provider contracts and adapters |
-| `:torrent` | libtorrent4j integration and foreground download service |
-| `:library` | SAF storage, file organization, Jellyfin API |
+| `:app` | Android application, Compose screens, service lifecycle and Ktor service wiring |
+| `:core` | Shared domain and application primitives |
+| `:tmdb` | TMDB client, metadata and release matching support |
+| `:providers` | Torrent-provider contracts and provider adapters |
+| `:indexer` | Built-in indexer catalogue, categories and provider registration |
+| `:torrent` | libtorrent integration, queue and resume persistence |
+| `:library` | SAF storage, import jobs, file verification and library catalogue |
 
 ## Development targets
 
-- Realme Pad (2021), Android 13
-- Samsung Galaxy S23 Ultra, stock Android
+- Realme Pad (2021), MediaTek MT6768, Android 13 — primary server host.
+- Android TV devices — separate Kodi client target.
+- Samsung Galaxy S23 Ultra — browser-based management client.
 
-Minimum Android API: 28. Compile/target SDK: 35.
+Minimum Android API: 28. Compile/target SDK: 35. Java/Kotlin toolchain: 17.
 
-## Status
+## Build and test
 
-Initial repository and build skeleton. Torrent engine integration and device validation are not yet complete.
+Run the Android unit-test suite and debug build from the repository root:
+
+```bash
+./gradlew testDebugUnitTest assembleDebug
+```
+
+CI build artifacts are not proof of physical-device behaviour. Keep the Realme Pad validation gates for torrent restart/force-close recovery, SAF microSD/USB reconnect, authenticated playback and seeking.
+
+## Implementation status
+
+The integration roadmap is tracked in [docs/INTEGRATION_ROADMAP.md](docs/INTEGRATION_ROADMAP.md). It distinguishes source implementation, exact-commit CI success, integration and physical-device verification.
+
+The current architecture is an Android-hosted server with a separate browser client and a separate Kodi playback client. Do not reintroduce Jellyfin as a server dependency or move server work into the Kodi client.
