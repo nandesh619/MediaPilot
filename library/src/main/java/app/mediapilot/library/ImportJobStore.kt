@@ -81,8 +81,13 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
     fun listJobsNeedingMetadata(): List<ImportJob> =
         readableDatabase.query(
             TABLE, null,
-            "metadata_json IS NULL AND state IN (?, ?)",
-            arrayOf(ImportJobState.QUEUED.name, ImportJobState.COMPLETED.name),
+            "metadata_json IS NULL AND state IN (?, ?, ?, ?)",
+            arrayOf(
+                ImportJobState.QUEUED.name,
+                ImportJobState.RETRY_PENDING.name,
+                ImportJobState.NEEDS_STORAGE.name,
+                ImportJobState.COMPLETED.name
+            ),
             null, null, "created_at ASC"
         ).use { it.toImportJobs() }
 
@@ -102,8 +107,15 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
             put("relative_path", relativePath)
             put("updated_at", System.currentTimeMillis())
         }
-        return writableDatabase.update(TABLE, values, "id = ? AND state = ?",
-            arrayOf(id, ImportJobState.QUEUED.name)) == 1
+        return writableDatabase.update(
+            TABLE, values, "id = ? AND state IN (?, ?, ?)",
+            arrayOf(
+                id,
+                ImportJobState.QUEUED.name,
+                ImportJobState.RETRY_PENDING.name,
+                ImportJobState.NEEDS_STORAGE.name
+            )
+        ) == 1
     }
 
     override fun get(id: String): ImportJob? =
