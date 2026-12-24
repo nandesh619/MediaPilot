@@ -65,6 +65,24 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
         ) != -1L
     }
 
+    fun listQueuedJobs(): List<ImportJob> =
+        readableDatabase.query(TABLE, null, "state = ?", arrayOf(ImportJobState.QUEUED.name),
+            null, null, "created_at ASC").use { it.toImportJobs() }
+
+    fun listCompletedJobs(): List<ImportJob> =
+        readableDatabase.query(TABLE, null, "state = ?", arrayOf(ImportJobState.COMPLETED.name),
+            null, null, "updated_at ASC").use { it.toImportJobs() }
+
+    fun updateQueuedRelativePath(id: String, relativePath: String): Boolean {
+        require(relativePath.isNotBlank()) { "Planned destination path is required." }
+        val values = ContentValues().apply {
+            put("relative_path", relativePath)
+            put("updated_at", System.currentTimeMillis())
+        }
+        return writableDatabase.update(TABLE, values, "id = ? AND state = ?",
+            arrayOf(id, ImportJobState.QUEUED.name)) == 1
+    }
+
     override fun get(id: String): ImportJob? =
         readableDatabase.query(TABLE, null, "id = ?", arrayOf(id), null, null, null)
             .use { cursor -> if (cursor.moveToFirst()) cursor.toImportJob() else null }
