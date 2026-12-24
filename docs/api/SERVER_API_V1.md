@@ -37,6 +37,8 @@ Clients should branch on `error.code`, not parse the message. HTTP status codes 
 | POST | `/api/v1/downloads/pause-all` | Pause unfinished torrents |
 | POST | `/api/v1/downloads/resume-all` | Resume user-paused torrents |
 | POST | `/api/v1/downloads/{id}/remove` | Remove a torrent with an explicit data decision |
+| GET | `/api/v1/library` | Search and page through imported library items |
+| GET | `/api/v1/library/{id}` | Read one imported library item |
 | GET | `/api/v1/diagnostics` | Recent torrent-engine diagnostics |
 
 ### Health
@@ -50,6 +52,21 @@ Returns `service`, `status`, `torrent_engine_started`, `timestamp` and `api_vers
 `GET /api/v1/downloads`
 
 Returns a `downloads` array. Each item includes the info-hash `id`, `name`, `state`, fractional `progress`, byte counters, transfer rates, peer count, `paused`, `finished` and optional `error`.
+
+### Library catalogue
+
+`GET /api/v1/library`
+
+Returns imported catalogue items from the app's durable library index. Query parameters:
+
+- `q` — optional case-insensitive title or relative-path search.
+- `availability` — optional `available`, `storage_offline` or `missing` filter.
+- `limit` — optional page size from 1 to 100 (default 50).
+- `offset` — optional zero-based offset (default 0).
+
+The response includes `total`, `limit`, `offset` and `items`. Each item includes its stable `id`, optional TMDB ID/year, media type, title, relative path, availability and update timestamp. SAF document URIs are deliberately not exposed.
+
+`GET /api/v1/library/{id}` returns one item in an `item` object, or `404 LIBRARY_ITEM_NOT_FOUND`.
 
 ### Removal safety
 
