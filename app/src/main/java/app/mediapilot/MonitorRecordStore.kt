@@ -10,6 +10,16 @@ import org.json.JSONObject
  * SharedPreferences writes are committed while holding one process-wide lock,
  * so two workers cannot both claim the same wanted title.
  */
+internal data class MonitorClaimState(
+    val state: String,
+    val attempts: Int,
+    val message: String
+)
+
+internal fun releasedMonitorClaim(current: MonitorClaimState, message: String): MonitorClaimState? =
+    if (current.state != "download_queued") null
+    else current.copy(state = "waiting", message = message)
+
 internal object MonitorRecordStore {
     private val lock = Any()
 
@@ -42,9 +52,16 @@ internal object MonitorRecordStore {
             val (prefs, rows) = records(context)
             val row = (0 until rows.length()).map { rows.optJSONObject(it) }
                 .firstOrNull { it?.optString("id") == id } ?: return@synchronized false
-            if (row.optString("state") != "download_queued") return@synchronized false
-            row.put("state", "waiting")
-                .put("last_message", message)
+            val released = releasedMonitorClaim(
+                MonitorClaimState(
+                    state = row.optString("state"),
+                    attempts = row.optInt("attempts"),
+                    message = row.optString("last_message")
+                ),
+                message
+            ) ?: return@synchronized false
+            row.put("state", released.state)
+                .put("last_message", released.message)
                 .put("last_checked_at", System.currentTimeMillis())
             prefs.edit().putString(MonitoringWorker.KEY_RECORDS, rows.toString()).commit()
         }
