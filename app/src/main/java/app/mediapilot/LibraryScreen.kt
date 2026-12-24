@@ -16,7 +16,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import app.mediapilot.library.LibraryCatalogStore
-import org.json.JSONArray
 
 private data class LibraryTitle(val id: String, val title: String, val year: String, val poster: String)
 
@@ -41,25 +40,18 @@ fun LibraryScreen(engine: app.mediapilot.torrent.MediaPilotTorrentEngine, modifi
                     }
                 }.getOrDefault(emptyList())
             }
-            val saved = runCatching {
-                val prefs = context.getSharedPreferences("mediapilot_library", android.content.Context.MODE_PRIVATE)
-                val rows = JSONArray(prefs.getString("titles", "[]"))
-                (0 until rows.length()).mapNotNull { i ->
-                    val item = rows.optJSONObject(i) ?: return@mapNotNull null
-                    val name = item.optString("title").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    LibraryTitle(item.optString("id", name), name, item.optString("year"), item.optString("poster"))
+            // The library must represent imported media on storage only.
+            // Search history and monitored/wanted titles are not library items.
+            titles = catalogued
+                .filter { item ->
+                    runCatching {
+                        LibraryCatalogStore(context).use { store ->
+                            store.get(item.id)?.availability == app.mediapilot.library.CatalogAvailability.AVAILABLE
+                        }
+                    }.getOrDefault(false)
                 }
-            }.getOrDefault(emptyList())
-            val monitored = runCatching {
-                val prefs = context.getSharedPreferences(MonitoringWorker.PREFS, android.content.Context.MODE_PRIVATE)
-                val rows = JSONArray(prefs.getString(MonitoringWorker.KEY_RECORDS, "[]"))
-                (0 until rows.length()).mapNotNull { i ->
-                    val item = rows.optJSONObject(i) ?: return@mapNotNull null
-                    val name = item.optString("title").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    LibraryTitle(item.optString("id", name), name, item.optInt("year").takeIf { it > 0 }?.toString().orEmpty(), item.optString("poster"))
-                }
-            }.getOrDefault(emptyList())
-            titles = (catalogued + saved + monitored).distinctBy { it.id }.sortedBy { it.title.lowercase() }
+                .distinctBy { it.id }
+                .sortedBy { it.title.lowercase() }
             delay(2500)
         }
     }
