@@ -36,6 +36,19 @@ internal object MonitorRecordStore {
             .firstOrNull { it?.optString("id") == id }?.optString("state") == "download_queued"
     }
 
+    /** Release an in-flight claim when WorkManager cancels a worker before enqueue completes. */
+    fun releaseClaim(context: Context, id: String, message: String = "Work interrupted; will retry"): Boolean =
+        synchronized(lock) {
+            val (prefs, rows) = records(context)
+            val row = (0 until rows.length()).map { rows.optJSONObject(it) }
+                .firstOrNull { it?.optString("id") == id } ?: return@synchronized false
+            if (row.optString("state") != "download_queued") return@synchronized false
+            row.put("state", "waiting")
+                .put("last_message", message)
+                .put("last_checked_at", System.currentTimeMillis())
+            prefs.edit().putString(MonitoringWorker.KEY_RECORDS, rows.toString()).commit()
+        }
+
     fun finishGrab(context: Context, id: String, success: Boolean, message: String) {
         synchronized(lock) {
             val (prefs, rows) = records(context)
