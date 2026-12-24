@@ -31,17 +31,37 @@ class TorrentQueueStore(private val file: File) {
         val count = rawCount.toIntOrNull()
             ?: error("Torrent queue has an invalid count: $rawCount")
         require(count >= 0) { "Torrent queue count cannot be negative" }
-        (0 until count).mapNotNull { index ->
+        val seenIds = mutableSetOf<String>()
+        (0 until count).map { index ->
             val prefix = "torrent.$index."
-            val id = properties.getProperty(prefix + "id") ?: return@mapNotNull null
-            val magnet = properties.getProperty(prefix + "magnet") ?: return@mapNotNull null
-            val directory = properties.getProperty(prefix + "directory") ?: return@mapNotNull null
+            val id = properties.getProperty(prefix + "id")
+                ?: error("Torrent queue entry $index is missing its id")
+            val magnet = properties.getProperty(prefix + "magnet")
+                ?: error("Torrent queue entry $index is missing its magnet URI")
+            val directory = properties.getProperty(prefix + "directory")
+                ?: error("Torrent queue entry $index is missing its save directory")
+            require(id.isNotBlank()) { "Torrent queue entry $index has a blank id" }
+            require(magnet.startsWith("magnet:?", ignoreCase = true)) {
+                "Torrent queue entry $index has an invalid magnet URI"
+            }
+            require(directory.isNotBlank()) { "Torrent queue entry $index has a blank save directory" }
+            require(seenIds.add(id.lowercase())) {
+                "Torrent queue contains duplicate torrent id: $id"
+            }
+            val pausedValue = properties.getProperty(prefix + "paused") ?: "false"
+            require(pausedValue == "true" || pausedValue == "false") {
+                "Torrent queue entry $index has an invalid paused state"
+            }
+            val rawAddedAt = properties.getProperty(prefix + "addedAt")
+            val addedAt = if (rawAddedAt == null) 0L else rawAddedAt.toLongOrNull()
+                ?: error("Torrent queue entry $index has an invalid addedAt timestamp")
+            require(addedAt >= 0L) { "Torrent queue entry $index has a negative addedAt timestamp" }
             TorrentQueueEntry(
                 id = id,
                 magnetUri = magnet,
                 saveDirectory = directory,
-                paused = properties.getProperty(prefix + "paused").toBoolean(),
-                addedAtEpochMillis = properties.getProperty(prefix + "addedAt")?.toLongOrNull() ?: 0L
+                paused = pausedValue.toBoolean(),
+                addedAtEpochMillis = addedAt
             )
         }
     }
