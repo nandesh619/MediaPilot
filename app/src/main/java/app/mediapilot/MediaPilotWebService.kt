@@ -653,6 +653,19 @@ class MediaPilotWebService : Service() {
         }
     }
 
+    private fun indexerPreferences() =
+        getSharedPreferences("mediapilot_indexers", MODE_PRIVATE)
+
+    private fun enabledIndexerIds(): Set<String> {
+        val prefs = indexerPreferences()
+        return IndexerCatalog.builtIn().providers()
+            .filter { provider ->
+                val descriptor = IndexerCatalog.builtIn().descriptors().firstOrNull { it.id == provider.id }
+                prefs.getBoolean("enabled_" + provider.id, descriptor?.isFree == true && descriptor.requiresAuthentication.not())
+            }
+            .map { it.id }.toSet()
+    }
+
     private fun authorized(supplied: String?): Boolean {
         val expected = getSharedPreferences("mediapilot", MODE_PRIVATE)
             .getString(TOKEN_PREF, null) ?: return false
