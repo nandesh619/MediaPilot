@@ -57,7 +57,7 @@ class MediaPilotResourceOwnershipStoreTest {
         val attached = AtomicBoolean(false)
         val remover = Thread {
             runBlocking { first.withResourceLock {
-                first.removeOwner("hash-lock", OwnedResourceType.DOWNLOAD, "alice")
+                first.removeOwnerLocked("hash-lock", OwnedResourceType.DOWNLOAD, "alice")
                 entered.countDown()
                 release.await(2, TimeUnit.SECONDS)
                 assertFalse(first.hasOwners("hash-lock", OwnedResourceType.DOWNLOAD))
