@@ -404,6 +404,24 @@ class MediaPilotWebService : Service() {
                                 respondApiError(call, HttpStatusCode.Forbidden, "NSFW_ACCESS_DENIED", "This account is not permitted to request NSFW downloads")
                                 return@post
                             }
+                            // A Normal/Restricted account must tie a request to a TMDB
+                            // record so the server, not the client, decides adult status.
+                            if (principal.role != MediaPilotRole.ROOT) {
+                                val tmdbId = body.optInt("tmdb_id", 0)
+                                if (tmdbId <= 0) {
+                                    respondApiError(call, HttpStatusCode.BadRequest, "TMDB_ID_REQUIRED", "A valid TMDB id is required for user download requests")
+                                    return@post
+                                }
+                                val adult = lookupTmdbAdultFlag(type, tmdbId)
+                                if (adult == null) {
+                                    respondApiError(call, HttpStatusCode.BadGateway, "TMDB_METADATA_UNAVAILABLE", "Could not verify media classification; request denied")
+                                    return@post
+                                }
+                                if (adult && !MediaPilotCatalogAccessPolicy.canAccess(principal, NsfwClassification.NSFW)) {
+                                    respondApiError(call, HttpStatusCode.Forbidden, "NSFW_ACCESS_DENIED", "This account is not permitted to request this title")
+                                    return@post
+                                }
+                            }
                             val category = IndexerCategory.fromApi(rawCategory)
                             if (title.isBlank() || type !in listOf("movie", "tv") || category == null ||
                                 resolution !in listOf("2160p", "1080p", "720p", "576p", "480p") ||
@@ -1085,6 +1103,31 @@ class MediaPilotWebService : Service() {
         return false
     }
 
+    /** Returns null when TMDB cannot authoritatively classify the requested record. */
+    private fun lookupTmdbAdultFlag(type: String, tmdbId: Int): Boolean? {
+        if (type !in listOf("movie", "tv") || tmdbId <= 0) return null
+        val apiKey = getSharedPreferences("mediapilot", MODE_PRIVATE).getString("tmdb_api_key", "").orEmpty()
+        if (apiKey.isBlank()) return null
+        val connection = try {
+            (URL("https://api.themoviedb.org/3/$type/$tmdbId?api_key=" + URLEncoder.encode(apiKey, "UTF-8"))
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 10000
+            }
+        } catch (_: Exception) { return null }
+        return try {
+            if (connection.responseCode !in 200..299) return null
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+            if (!json.has("adult")) null else json.optBoolean("adult")
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     private suspend fun proxyTmdb(
         call: ApplicationCall,
         path: String,
@@ -1299,7 +1342,7 @@ async function showDetails(id,type){
   const releaseList=document.createElement('div');releaseList.className='release-list';
   controls.append(quality,audio,find);releasePanel.append(releaseTitle,controls,releaseStatus,releaseList);
   find.addEventListener('click',async()=>{find.disabled=true;find.textContent='Finding best match…';releaseList.replaceChildren();releaseStatus.textContent='Searching providers and selecting the best suitable release…';try{
-   const response=await fetch('/api/auto-download',{method:'POST',headers:{'Content-Type':'application/json','X-MediaPilot-Token':token.value.trim()},body:JSON.stringify({title:titleName(d,type),type,resolution:quality.value,language:audio.value,original_language:d.original_language||'',year:(d.release_date||d.first_air_date||'').slice(0,4)})});
+   const response=await fetch('/api/auto-download',{method:'POST',headers:{'Content-Type':'application/json','X-MediaPilot-Token':token.value.trim()},body:JSON.stringify({title:titleName(d,type),type,tmdb_id:d.id,resolution:quality.value,language:audio.value,original_language:d.original_language||'',year:(d.release_date||d.first_air_date||'').slice(0,4)})});
    const data=await response.json().catch(()=>({}));
    if(!response.ok)throw Error(data.message||data.error||'No suitable release found');
    if(data.status==='monitored'){releaseStatus.textContent='No suitable release yet. This title is now monitored; MediaPilot will retry automatically.';find.textContent='Monitoring enabled'}else{releaseStatus.textContent='Added to downloads: '+data.title+' · '+data.provider+' · '+(data.resolution||quality.value)+' · '+(data.language||audio.value);find.textContent='Added to downloads'}
