@@ -55,6 +55,9 @@ data class TorrentSnapshot(
     val error: String? = null
 )
 
+internal fun restoreFailureKey(entryId: String, canonicalId: String?): String =
+    canonicalId?.takeIf { it.isNotBlank() }?.lowercase() ?: entryId.lowercase()
+
 internal fun resumeSnapshotMatchesTorrent(
     resumeInfoValid: Boolean,
     resumeInfoHash: String?,
@@ -223,7 +226,8 @@ class MediaPilotTorrentEngine(
                         }
                         restoreFailures.remove(canonicalId)
                     } catch (failure: Exception) {
-                        restoreFailures[canonicalTorrentId(entry.magnetUri)] =
+                        val failureId = runCatching { canonicalTorrentId(entry.magnetUri) }.getOrNull()
+                        restoreFailures[restoreFailureKey(entry.id, failureId)] =
                             failure.message ?: failure.javaClass.simpleName
                         recordDiagnostic("Queue restore failed · ${entry.id} · " +
                             (failure.message ?: failure.javaClass.simpleName))
