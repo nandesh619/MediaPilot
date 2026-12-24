@@ -737,7 +737,6 @@ class MediaPilotWebService : Service() {
                                     .put("error", item.error ?: JSONObject.NULL))
                             }
                             }
-                            }
                             call.respondText(JSONObject().put("api_version", "v1").put("downloads", rows).toString(), ContentType.Application.Json)
                         } catch (error: Exception) {
                             respondApiError(call, HttpStatusCode.InternalServerError, "DOWNLOAD_LIST_FAILED", error.message ?: "Could not read downloads")
