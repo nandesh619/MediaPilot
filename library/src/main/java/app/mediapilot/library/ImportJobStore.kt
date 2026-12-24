@@ -76,8 +76,8 @@ class ImportJobStore(context: Context) : ImportJobRepository,
         id: String,
         expected: ImportJobState,
         next: ImportJobState,
-        lastError: String? = null,
-        destinationUri: String? = null
+        lastError: String?,
+        destinationUri: String?
     ): Boolean {
         require(ImportJobStateMachine.canTransition(expected, next)) {
             "Invalid import transition: $expected -> $next"
