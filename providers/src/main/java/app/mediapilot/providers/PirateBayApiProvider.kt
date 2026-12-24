@@ -6,7 +6,7 @@ import org.json.JSONArray
 class PirateBayApiProvider(
     private val apiHost: String = "https://apibay.org",
     private val connectTimeoutMillis: Int = 7_000,
-    private val httpClient: NativeIndexerHttpClient = NativeIndexerHttpClient(connectTimeoutMillis = connectTimeoutMillis),
+    private val httpClient: NativeIndexerHttpClient = NativeIndexerHttpClient(connectTimeoutMillis = connectTimeoutMillis, cookieScope = "thepiratebay"),
 ) : TorrentProvider {
     override val id = "thepiratebay"
     override val displayName = "The Pirate Bay"

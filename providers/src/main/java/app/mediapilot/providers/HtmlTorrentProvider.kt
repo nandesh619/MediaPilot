@@ -33,7 +33,7 @@ class HtmlTorrentProvider(
     private val selectors: Selectors,
     private val connectTimeoutMillis: Int = 7_000,
     private val userAgent: String = DEFAULT_USER_AGENT,
-    private val httpClient: NativeIndexerHttpClient = NativeIndexerHttpClient(userAgent, connectTimeoutMillis),
+    private val httpClient: NativeIndexerHttpClient = NativeIndexerHttpClient(userAgent, connectTimeoutMillis, cookieScope = id),
 ) : TorrentProvider {
 
     data class Selectors(
