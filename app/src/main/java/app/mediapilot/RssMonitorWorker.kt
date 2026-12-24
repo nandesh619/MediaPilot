@@ -40,7 +40,9 @@ class RssMonitorWorker(context: Context, params: WorkerParameters) : CoroutineWo
         if (monitored.isEmpty()) return Result.success()
         val claimedIds = mutableSetOf<String>()
         return try {
+            if (isStopped) return Result.retry()
             val feedTitles = fetchFeedTitles(EZTV_RSS_URL)
+            if (isStopped) return Result.retry()
             if (feedTitles.isEmpty()) return Result.retry()
             val candidates = monitored.filter { record ->
                 record.optString("type") == "tv" &&
@@ -54,7 +56,11 @@ class RssMonitorWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 val found = mutableListOf<ProviderResult>()
                 ProviderSearchCoordinator(providers).search(
                     MediaQuery(record.optString("title"), record.optInt("year").takeIf { it > 0 }, MediaType.TV)
-                ).collect { event -> if (event is ProviderSearchEvent.Results) found.addAll(event.results) }
+                ).collect { event ->
+                    if (isStopped) throw kotlinx.coroutines.CancellationException("RSS worker stopped")
+                    if (event is ProviderSearchEvent.Results) found.addAll(event.results)
+                }
+                if (isStopped) throw kotlinx.coroutines.CancellationException("RSS worker stopped")
                 val ranked = ReleaseMatcher.rank(found, ReleaseMatchPreferences(
                     record.optString("resolution"), record.optString("language"),
                     originalLanguage = record.optString("original_language").takeIf { it.isNotBlank() },
@@ -63,6 +69,7 @@ class RssMonitorWorker(context: Context, params: WorkerParameters) : CoroutineWo
                     mediaType = MediaType.TV
                 ))
                 val best = ranked.firstOrNull { it.languageVerified && !it.result.magnetUri.isNullOrBlank() } ?: continue
+                if (isStopped) throw kotlinx.coroutines.CancellationException("RSS worker stopped")
                 val id = record.optString("id")
                 if (!MonitorRecordStore.claimForGrab(applicationContext, id, best.result.releaseTitle)) continue
                 claimedIds += id
