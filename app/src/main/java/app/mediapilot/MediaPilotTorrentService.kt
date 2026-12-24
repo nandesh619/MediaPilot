@@ -179,7 +179,7 @@ class MediaPilotTorrentService : Service() {
         val client = TmdbClient()
 
         pendingJobs.forEach { job ->
-            val fileName = job.sourcePath.substringAfterLast('/').substringAfterLast('\\\\')
+            val fileName = job.sourcePath.substringAfterLast('/').substringAfterLast('\\')
             val parsed = MediaFilenameParser.parse(fileName)
             try {
                 val parsedTitle = parsed.title?.takeIf { it.isNotBlank() }
@@ -215,7 +215,11 @@ class MediaPilotTorrentService : Service() {
                 }
 
                 if (plan.status == MediaImportPlanStatus.READY &&
-                    job.state == app.mediapilot.library.ImportJobState.QUEUED
+                    job.state in setOf(
+                        app.mediapilot.library.ImportJobState.QUEUED,
+                        app.mediapilot.library.ImportJobState.RETRY_PENDING,
+                        app.mediapilot.library.ImportJobState.NEEDS_STORAGE
+                    )
                 ) {
                     importJobStore.updateQueuedRelativePath(job.id, plan.relativePath)
                 }
