@@ -47,7 +47,7 @@
     <article class="stat"><div class="stat-top">Library <span class="stat-icon">▣</span></div><div class="stat-value" id="libraryCount">—</div><div class="stat-foot">Available catalogue items</div></article>
     <article class="stat"><div class="stat-top">Downloading <span class="stat-icon">⇩</span></div><div class="stat-value" id="downloadCount">—</div><div class="stat-foot">Active and queued tasks</div></article>
     <article class="stat"><div class="stat-top">Wanted <span class="stat-icon">◎</span></div><div class="stat-value" id="wantedCount">—</div><div class="stat-foot">Waiting for a suitable release</div></article>
-    <article class="stat"><div class="stat-top">Storage <span class="stat-icon">▤</span></div><div class="stat-value" id="storageCount">—</div><div class="stat-foot">Storage status not reported yet</div></article>
+    <article class="stat"><div class="stat-top">Storage <span class="stat-icon">▤</span></div><div class="stat-value" id="storageCount">—</div><div class="stat-foot">Library and download storage health</div></article>
    </div>
    <div class="two-col">
     <section class="panel"><div class="panel-head"><h2>Recent activity</h2><button class="link" data-page="activity">View activity →</button></div>
@@ -104,7 +104,7 @@
    </section>
    <section class="section panel">
     <div class="panel-head"><h2>Automation and release preferences</h2><span class="pill amber">More controls pending</span></div>
-    <div class="activity"><div><strong>Resolution and audio</strong><small>Currently selected when requesting a release. Persistent default profiles are not yet exposed by the server API.</small></div><span class="pill">Per request</span></div>
+    <div class="activity"><div><strong>Resolution and audio</strong><small>Saved server defaults initialize each request. Title-aware audio rules select the preferred tracks based on the title's original language.</small></div><span class="pill green">Server defaults</span></div>
     <div class="activity"><div><strong>Wanted monitoring</strong><small>Unmatched titles are monitored automatically using the existing retry schedule. Wanted items can be reviewed from the Wanted page.</small></div><button class="btn" data-page="wanted">Open Wanted</button></div>
     <div class="activity"><div><strong>Cloudflare helper</strong><small>GoAndBypassCloudflare endpoint configuration and request integration are not implemented yet.</small></div><span class="pill amber">Pending</span></div>
    </section>
