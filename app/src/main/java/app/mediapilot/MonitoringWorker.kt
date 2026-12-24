@@ -61,9 +61,15 @@ class MonitoringWorker(context: Context, params: WorkerParameters) : CoroutineWo
             ))
             val best = ranked.firstOrNull { it.languageVerified && !it.result.magnetUri.isNullOrBlank() }
             if (best != null) {
-                if (!MonitorRecordStore.claimForGrab(applicationContext, id, best.result.releaseTitle)) {
-                    return Result.success()
+                val ownership = MediaPilotResourceOwnershipStore(applicationContext)
+                val claimed = try {
+                    ownership.withResourceLock {
+                        MonitorRecordStore.claimForGrab(applicationContext, id, best.result.releaseTitle)
+                    }
+                } finally {
+                    ownership.close()
                 }
+                if (!claimed) return Result.success()
                 try {
                     ContextCompat.startForegroundService(
                         applicationContext,
@@ -74,15 +80,22 @@ class MonitoringWorker(context: Context, params: WorkerParameters) : CoroutineWo
                         if (engine == null) { delay(500); engine = MediaPilotTorrentService.engine }
                     }
                     val readyEngine = engine ?: error("Torrent engine did not become ready; monitoring search will be retried")
-                    if (!MonitorRecordStore.isClaimed(applicationContext, id)) return Result.success()
-                    val torrentId = readyEngine.addMagnet(best.result.magnetUri!!, File(applicationContext.filesDir, "downloads"))
                     val ownerId = item.optString("owner_user_id")
-                    if (ownerId.isNotBlank()) MediaPilotResourceOwnershipStore(applicationContext).use {
-                        it.assign(torrentId, OwnedResourceType.DOWNLOAD, ownerId)
+                    val queued = MediaPilotResourceOwnershipStore(applicationContext).use { ownershipStore ->
+                        ownershipStore.withResourceLock {
+                            if (!MonitorRecordStore.isClaimed(applicationContext, id)) {
+                                null
+                            } else {
+                                val torrentId = readyEngine.addMagnet(best.result.magnetUri!!, File(applicationContext.filesDir, "downloads"))
+                                if (ownerId.isNotBlank()) ownershipStore.assign(torrentId, OwnedResourceType.DOWNLOAD, ownerId)
+                                MonitorRecordStore.finishGrab(
+                                    applicationContext, id, true, "Download queued: " + best.result.releaseTitle
+                                )
+                                torrentId
+                            }
+                        }
                     }
-                    MonitorRecordStore.finishGrab(
-                        applicationContext, id, true, "Download queued: " + best.result.releaseTitle
-                    )
+                    if (queued == null) return Result.success()
                     return Result.success()
                 } catch (failure: Exception) {
                     MonitorRecordStore.finishGrab(
