@@ -31,6 +31,7 @@ data class ImportJob(
     val destinationUri: String? = null,
     val attemptCount: Int = 0,
     val lastError: String? = null,
+    val metadataJson: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt
 )
