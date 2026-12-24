@@ -134,11 +134,11 @@ internal fun AccountsScreen(modifier: Modifier = Modifier) {
                                     try {
                                         val account = store.enrollInitialRoot(username, displayName, secret)
                                         if (keepSignedIn) {
-                                            if (keepSignedIn) {
-                                                val (_, token) = store.createSession(account.id)
-                                                sessionStore.save(token)
-                                            } else sessionStore.clear()
-                                        } else sessionStore.clear()
+                                            val (_, token) = store.createSession(account.id)
+                                            sessionStore.save(token)
+                                        } else {
+                                            sessionStore.clear()
+                                        }
                                         account
                                     } finally { store.close(); secret.fill('\u0000') }
                                 }
@@ -177,9 +177,11 @@ internal fun AccountsScreen(modifier: Modifier = Modifier) {
                                     val store = MediaPilotAccountStore(context)
                                     try {
                                         val account = store.authenticate(username, secret)
-                                        if (account != null) {
+                                        if (account != null && keepSignedIn) {
                                             val (_, token) = store.createSession(account.id)
                                             sessionStore.save(token)
+                                        } else if (!keepSignedIn) {
+                                            sessionStore.clear()
                                         }
                                         account
                                     } finally { store.close(); secret.fill('\u0000') }
