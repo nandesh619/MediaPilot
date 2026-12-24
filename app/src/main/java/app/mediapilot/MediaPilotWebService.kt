@@ -362,15 +362,17 @@ class MediaPilotWebService : Service() {
                         val providers = catalog.providers().filter { prefs.getBoolean("enabled_" + it.id, true) }
                         val coordinator = ProviderSearchCoordinator(providers, timeoutMillis = 10000)
                         val statuses = JSONArray()
-                        coordinator.search(MediaQuery("MediaPilotHealthCheck", mediaType = MediaType.MOVIE)).collect { event ->
-                            if (event is ProviderSearchEvent.Finished) {
-                                val status = event.status
-                                prefs.edit()
-                                    .putString("health_" + status.providerId, status.health.name.lowercase())
-                                    .putLong("checked_" + status.providerId, System.currentTimeMillis())
-                                    .putString("error_" + status.providerId, status.lastError ?: "")
-                                    .apply()
-                                statuses.put(JSONObject().put("id", status.providerId).put("health", status.health.name.lowercase()).put("error", status.lastError ?: JSONObject.NULL))
+                        for (mediaType in listOf(MediaType.MOVIE, MediaType.TV)) {
+                            coordinator.search(MediaQuery("MediaPilotHealthCheck", mediaType = mediaType)).collect { event ->
+                                if (event is ProviderSearchEvent.Finished) {
+                                    val status = event.status
+                                    prefs.edit()
+                                        .putString("health_" + status.providerId, status.health.name.lowercase())
+                                        .putLong("checked_" + status.providerId, System.currentTimeMillis())
+                                        .putString("error_" + status.providerId, status.lastError ?: "")
+                                        .apply()
+                                    statuses.put(JSONObject().put("id", status.providerId).put("media_type", mediaType.name.lowercase()).put("health", status.health.name.lowercase()).put("error", status.lastError ?: JSONObject.NULL))
+                                }
                             }
                         }
                         call.respondText(JSONObject().put("api_version", "v1").put("checked_at", System.currentTimeMillis()).put("results", statuses).toString(), ContentType.Application.Json)
