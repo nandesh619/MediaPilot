@@ -254,11 +254,144 @@ class MediaPilotWebService : Service() {
                         }
                         proxyTmdb(call, "/$type/$id/recommendations", emptyMap())
                     }
+                    get("/api/v1/health") {
+                        if (!requireAuthorization(call)) return@get
+                        val engine = MediaPilotTorrentService.engine
+                        call.respondText(
+                            JSONObject().put("api_version", "v1").put("service", "mediapilot")
+                                .put("status", if (engine?.isStarted() == true) "running" else "starting")
+                                .put("torrent_engine_started", engine?.isStarted() == true)
+                                .put("timestamp", System.currentTimeMillis()).toString(),
+                            ContentType.Application.Json
+                        )
+                    }
+                    get("/api/v1/downloads") {
+                        if (!requireAuthorization(call)) return@get
+                        val engine = MediaPilotTorrentService.engine
+                        if (engine == null) {
+                            respondApiError(call, HttpStatusCode.ServiceUnavailable, "ENGINE_STARTING", "Torrent engine is starting")
+                            return@get
+                        }
+                        try {
+                            val rows = JSONArray()
+                            engine.snapshots().forEach { item ->
+                                rows.put(JSONObject().put("id", item.id).put("name", item.name)
+                                    .put("state", item.state.name.lowercase()).put("progress", item.progress)
+                                    .put("downloaded_bytes", item.downloadedBytes).put("total_bytes", item.totalBytes)
+                                    .put("download_rate_bytes_per_second", item.downloadRate)
+                                    .put("upload_rate_bytes_per_second", item.uploadRate).put("peers", item.peers)
+                                    .put("paused", item.paused).put("finished", item.finished)
+                                    .put("error", item.error ?: JSONObject.NULL))
+                            }
+                            call.respondText(JSONObject().put("api_version", "v1").put("downloads", rows).toString(), ContentType.Application.Json)
+                        } catch (error: Exception) {
+                            respondApiError(call, HttpStatusCode.InternalServerError, "DOWNLOAD_LIST_FAILED", error.message ?: "Could not read downloads")
+                        }
+                    }
+                    post("/api/v1/downloads/{id}/pause") {
+                        if (!requireAuthorization(call)) return@post
+                        val id = call.parameters["id"].orEmpty()
+                        val engine = MediaPilotTorrentService.engine
+                        if (id.isBlank() || engine == null) {
+                            respondApiError(call, if (id.isBlank()) HttpStatusCode.BadRequest else HttpStatusCode.ServiceUnavailable,
+                                if (id.isBlank()) "INVALID_ID" else "ENGINE_STARTING", "A valid torrent id and running engine are required")
+                            return@post
+                        }
+                        try {
+                            engine.pause(id)
+                            call.respondText(JSONObject().put("api_version", "v1").put("status", "paused").put("id", id).toString(), ContentType.Application.Json)
+                        } catch (error: Exception) {
+                            respondApiError(call, HttpStatusCode.Conflict, "PAUSE_FAILED", error.message ?: "Could not pause torrent")
+                        }
+                    }
+                    post("/api/v1/downloads/{id}/resume") {
+                        if (!requireAuthorization(call)) return@post
+                        val id = call.parameters["id"].orEmpty()
+                        val engine = MediaPilotTorrentService.engine
+                        if (id.isBlank() || engine == null) {
+                            respondApiError(call, if (id.isBlank()) HttpStatusCode.BadRequest else HttpStatusCode.ServiceUnavailable,
+                                if (id.isBlank()) "INVALID_ID" else "ENGINE_STARTING", "A valid torrent id and running engine are required")
+                            return@post
+                        }
+                        try {
+                            engine.resume(id)
+                            call.respondText(JSONObject().put("api_version", "v1").put("status", "resumed").put("id", id).toString(), ContentType.Application.Json)
+                        } catch (error: Exception) {
+                            respondApiError(call, HttpStatusCode.Conflict, "RESUME_FAILED", error.message ?: "Could not resume torrent")
+                        }
+                    }
+                    post("/api/v1/downloads/pause-all") {
+                        if (!requireAuthorization(call)) return@post
+                        val engine = MediaPilotTorrentService.engine
+                        if (engine == null) {
+                            respondApiError(call, HttpStatusCode.ServiceUnavailable, "ENGINE_STARTING", "Torrent engine is starting")
+                            return@post
+                        }
+                        try {
+                            engine.pauseAll()
+                            call.respondText(JSONObject().put("api_version", "v1").put("status", "paused").toString(), ContentType.Application.Json)
+                        } catch (error: Exception) {
+                            respondApiError(call, HttpStatusCode.Conflict, "PAUSE_ALL_FAILED", error.message ?: "Could not pause downloads")
+                        }
+                    }
+                    post("/api/v1/downloads/resume-all") {
+                        if (!requireAuthorization(call)) return@post
+                        val engine = MediaPilotTorrentService.engine
+                        if (engine == null) {
+                            respondApiError(call, HttpStatusCode.ServiceUnavailable, "ENGINE_STARTING", "Torrent engine is starting")
+                            return@post
+                        }
+                        try {
+                            engine.resumeAll()
+                            call.respondText(JSONObject().put("api_version", "v1").put("status", "resumed").toString(), ContentType.Application.Json)
+                        } catch (error: Exception) {
+                            respondApiError(call, HttpStatusCode.Conflict, "RESUME_ALL_FAILED", error.message ?: "Could not resume downloads")
+                        }
+                    }
+                    post("/api/v1/downloads/{id}/remove") {
+                        if (!requireAuthorization(call)) return@post
+                        val id = call.parameters["id"].orEmpty()
+                        val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
+                        if (id.isBlank() || body == null || !body.has("delete_files") ||
+                            body.opt("delete_files") !is Boolean) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "REMOVAL_CHOICE_REQUIRED",
+                                "Explicitly provide delete_files=true or false. No files were changed.")
+                            return@post
+                        }
+                        val engine = MediaPilotTorrentService.engine
+                        if (engine == null) {
+                            respondApiError(call, HttpStatusCode.ServiceUnavailable, "ENGINE_STARTING", "Torrent engine is starting")
+                            return@post
+                        }
+                        try {
+                            val deleteFiles = body.getBoolean("delete_files")
+                            if (!engine.remove(id, deleteFiles)) {
+                                respondApiError(call, HttpStatusCode.NotFound, "TORRENT_NOT_FOUND", "Torrent does not exist")
+                            } else {
+                                call.respondText(JSONObject().put("api_version", "v1").put("status", "removed")
+                                    .put("id", id).put("downloaded_files_deleted", deleteFiles).toString(), ContentType.Application.Json)
+                            }
+                        } catch (error: Exception) {
+                            respondApiError(call, HttpStatusCode.Conflict, "REMOVE_FAILED", error.message ?: "Could not remove torrent")
+                        }
+                    }
+                    get("/api/v1/diagnostics") {
+                        if (!requireAuthorization(call)) return@get
+                        val rows = JSONArray()
+                        MediaPilotTorrentService.engine?.diagnostics().orEmpty().forEach { rows.put(it) }
+                        call.respondText(JSONObject().put("api_version", "v1").put("entries", rows).toString(), ContentType.Application.Json)
+                    }
                 }
             }.start(wait = false)
             getSharedPreferences("mediapilot", MODE_PRIVATE).edit().putBoolean(RUNNING_PREF, true).apply()
         }
         return START_STICKY
+    }
+
+
+    private suspend fun respondApiError(call: ApplicationCall, status: HttpStatusCode, code: String, message: String) {
+        call.respond(status, JSONObject().put("api_version", "v1")
+            .put("error", JSONObject().put("code", code).put("message", message)))
     }
 
     private suspend fun requireAuthorization(call: ApplicationCall): Boolean {
