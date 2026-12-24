@@ -79,7 +79,7 @@ class ProviderSearchCoordinator(
                         ))
                     } catch (cancelled: CancellationException) {
                         throw cancelled
-                    } catch (failure: Throwable) {
+                    } catch (failure: Exception) {
                         send(ProviderSearchEvent.Finished(
                             provider.id,
                             ProviderStatus(
