@@ -34,6 +34,8 @@ import app.mediapilot.server.MediaPilotPrincipal
 import app.mediapilot.library.NsfwClassification
 import app.mediapilot.server.MediaPilotAccessPolicy
 import app.mediapilot.server.MediaPilotCatalogAccessPolicy
+import app.mediapilot.server.MediaPilotResourceOwnershipStore
+import app.mediapilot.server.OwnedResourceType
 import androidx.documentfile.provider.DocumentFile
 import android.net.Uri
 import android.os.StatFs
@@ -490,7 +492,8 @@ class MediaPilotWebService : Service() {
                                     )
                                     return@post
                                 }
-                            engine.addMagnet(best.result.magnetUri!!, File(filesDir, "downloads"))
+                            val torrentId = engine.addMagnet(best.result.magnetUri!!, File(filesDir, "downloads"))
+                            MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use { it.assign(torrentId, OwnedResourceType.DOWNLOAD, principal.userId) }
                             MonitorRecordStore.markManualGrab(
                                 this@MediaPilotWebService, title, type, year, best.result.releaseTitle
                             )
@@ -705,7 +708,7 @@ class MediaPilotWebService : Service() {
                         )
                     }
                     get("/api/v1/downloads") {
-                        if (!requireRootAuthorization(call)) return@get
+                        val session = requireUserSession(call) ?: return@get
                         val engine = MediaPilotTorrentService.engine
                         if (engine == null) {
                             respondApiError(call, HttpStatusCode.ServiceUnavailable, "ENGINE_STARTING", "Torrent engine is starting")
@@ -713,7 +716,9 @@ class MediaPilotWebService : Service() {
                         }
                         try {
                             val rows = JSONArray()
-                            engine.snapshots().forEach { item ->
+                            val isRoot = session.account.role == MediaPilotRole.ROOT
+                            MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use { ownership ->
+                            engine.snapshots().filter { item -> ownership.canAccess(item.id, OwnedResourceType.DOWNLOAD, session.account.id, isRoot) }.forEach { item ->
                                 rows.put(JSONObject().put("id", item.id).put("name", item.name)
                                     .put("state", item.state.name.lowercase()).put("progress", item.progress)
                                     .put("downloaded_bytes", item.downloadedBytes).put("total_bytes", item.totalBytes)
@@ -722,42 +727,36 @@ class MediaPilotWebService : Service() {
                                     .put("paused", item.paused).put("finished", item.finished)
                                     .put("error", item.error ?: JSONObject.NULL))
                             }
+                            }
+                            }
                             call.respondText(JSONObject().put("api_version", "v1").put("downloads", rows).toString(), ContentType.Application.Json)
                         } catch (error: Exception) {
                             respondApiError(call, HttpStatusCode.InternalServerError, "DOWNLOAD_LIST_FAILED", error.message ?: "Could not read downloads")
                         }
                     }
                     post("/api/v1/downloads/{id}/pause") {
-                        if (!requireRootAuthorization(call)) return@post
+                        val session = requireUserSession(call) ?: return@post
                         val id = call.parameters["id"].orEmpty()
+                        val ownership = MediaPilotResourceOwnershipStore(this@MediaPilotWebService)
+                        val allowed = ownership.canAccess(id, OwnedResourceType.DOWNLOAD, session.account.id, session.account.role == MediaPilotRole.ROOT)
+                        ownership.close()
+                        if (!allowed) { respondApiError(call, HttpStatusCode.NotFound, "DOWNLOAD_NOT_FOUND", "Download does not exist"); return@post }
                         val engine = MediaPilotTorrentService.engine
-                        if (id.isBlank() || engine == null) {
-                            respondApiError(call, if (id.isBlank()) HttpStatusCode.BadRequest else HttpStatusCode.ServiceUnavailable,
-                                if (id.isBlank()) "INVALID_ID" else "ENGINE_STARTING", "A valid torrent id and running engine are required")
-                            return@post
-                        }
-                        try {
-                            engine.pause(id)
-                            call.respondText(JSONObject().put("api_version", "v1").put("status", "paused").put("id", id).toString(), ContentType.Application.Json)
-                        } catch (error: Exception) {
-                            respondApiError(call, HttpStatusCode.Conflict, "PAUSE_FAILED", error.message ?: "Could not pause torrent")
-                        }
+                        if (id.isBlank() || engine == null) { respondApiError(call, if (id.isBlank()) HttpStatusCode.BadRequest else HttpStatusCode.ServiceUnavailable, if (id.isBlank()) "INVALID_ID" else "ENGINE_STARTING", "A valid torrent id and running engine are required"); return@post }
+                        try { engine.pause(id); call.respondText(JSONObject().put("api_version", "v1").put("status", "paused").put("id", id).toString(), ContentType.Application.Json) }
+                        catch (error: Exception) { respondApiError(call, HttpStatusCode.Conflict, "PAUSE_FAILED", error.message ?: "Could not pause torrent") }
                     }
                     post("/api/v1/downloads/{id}/resume") {
-                        if (!requireRootAuthorization(call)) return@post
+                        val session = requireUserSession(call) ?: return@post
                         val id = call.parameters["id"].orEmpty()
+                        val ownership = MediaPilotResourceOwnershipStore(this@MediaPilotWebService)
+                        val allowed = ownership.canAccess(id, OwnedResourceType.DOWNLOAD, session.account.id, session.account.role == MediaPilotRole.ROOT)
+                        ownership.close()
+                        if (!allowed) { respondApiError(call, HttpStatusCode.NotFound, "DOWNLOAD_NOT_FOUND", "Download does not exist"); return@post }
                         val engine = MediaPilotTorrentService.engine
-                        if (id.isBlank() || engine == null) {
-                            respondApiError(call, if (id.isBlank()) HttpStatusCode.BadRequest else HttpStatusCode.ServiceUnavailable,
-                                if (id.isBlank()) "INVALID_ID" else "ENGINE_STARTING", "A valid torrent id and running engine are required")
-                            return@post
-                        }
-                        try {
-                            engine.resume(id)
-                            call.respondText(JSONObject().put("api_version", "v1").put("status", "resumed").put("id", id).toString(), ContentType.Application.Json)
-                        } catch (error: Exception) {
-                            respondApiError(call, HttpStatusCode.Conflict, "RESUME_FAILED", error.message ?: "Could not resume torrent")
-                        }
+                        if (id.isBlank() || engine == null) { respondApiError(call, if (id.isBlank()) HttpStatusCode.BadRequest else HttpStatusCode.ServiceUnavailable, if (id.isBlank()) "INVALID_ID" else "ENGINE_STARTING", "A valid torrent id and running engine are required"); return@post }
+                        try { engine.resume(id); call.respondText(JSONObject().put("api_version", "v1").put("status", "resumed").put("id", id).toString(), ContentType.Application.Json) }
+                        catch (error: Exception) { respondApiError(call, HttpStatusCode.Conflict, "RESUME_FAILED", error.message ?: "Could not resume torrent") }
                     }
                     post("/api/v1/downloads/pause-all") {
                         if (!requireRootAuthorization(call)) return@post
@@ -788,31 +787,24 @@ class MediaPilotWebService : Service() {
                         }
                     }
                     post("/api/v1/downloads/{id}/remove") {
-                        if (!requireRootAuthorization(call)) return@post
+                        val session = requireUserSession(call) ?: return@post
                         val id = call.parameters["id"].orEmpty()
                         val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
-                        if (id.isBlank() || body == null || !body.has("delete_files") ||
-                            body.opt("delete_files") !is Boolean) {
-                            respondApiError(call, HttpStatusCode.BadRequest, "REMOVAL_CHOICE_REQUIRED",
-                                "Explicitly provide delete_files=true or false. No files were changed.")
-                            return@post
-                        }
+                        if (id.isBlank() || body == null || !body.has("delete_files") || body.opt("delete_files") !is Boolean) { respondApiError(call, HttpStatusCode.BadRequest, "REMOVAL_CHOICE_REQUIRED", "Explicitly provide delete_files=true or false. No files were changed."); return@post }
+                        val ownership = MediaPilotResourceOwnershipStore(this@MediaPilotWebService)
+                        val allowed = ownership.canAccess(id, OwnedResourceType.DOWNLOAD, session.account.id, session.account.role == MediaPilotRole.ROOT)
+                        if (!allowed) { ownership.close(); respondApiError(call, HttpStatusCode.NotFound, "DOWNLOAD_NOT_FOUND", "Download does not exist"); return@post }
                         val engine = MediaPilotTorrentService.engine
-                        if (engine == null) {
-                            respondApiError(call, HttpStatusCode.ServiceUnavailable, "ENGINE_STARTING", "Torrent engine is starting")
-                            return@post
-                        }
+                        if (engine == null) { ownership.close(); respondApiError(call, HttpStatusCode.ServiceUnavailable, "ENGINE_STARTING", "Torrent engine is starting"); return@post }
                         try {
                             val deleteFiles = body.getBoolean("delete_files")
-                            if (!engine.remove(id, deleteFiles)) {
-                                respondApiError(call, HttpStatusCode.NotFound, "TORRENT_NOT_FOUND", "Torrent does not exist")
-                            } else {
-                                call.respondText(JSONObject().put("api_version", "v1").put("status", "removed")
-                                    .put("id", id).put("downloaded_files_deleted", deleteFiles).toString(), ContentType.Application.Json)
+                            if (!engine.remove(id, deleteFiles)) { respondApiError(call, HttpStatusCode.NotFound, "TORRENT_NOT_FOUND", "Torrent does not exist") }
+                            else {
+                                ownership.remove(id, OwnedResourceType.DOWNLOAD)
+                                call.respondText(JSONObject().put("api_version", "v1").put("status", "removed").put("id", id).put("downloaded_files_deleted", deleteFiles).toString(), ContentType.Application.Json)
                             }
-                        } catch (error: Exception) {
-                            respondApiError(call, HttpStatusCode.Conflict, "REMOVE_FAILED", error.message ?: "Could not remove torrent")
-                        }
+                        } catch (error: Exception) { respondApiError(call, HttpStatusCode.Conflict, "REMOVE_FAILED", error.message ?: "Could not remove torrent") }
+                        finally { ownership.close() }
                     }
                     get("/api/v1/library") {
                         if (!requireAuthorization(call)) return@get
