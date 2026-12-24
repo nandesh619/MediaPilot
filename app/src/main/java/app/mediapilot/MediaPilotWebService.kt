@@ -40,6 +40,9 @@ import app.mediapilot.server.OwnedResourceType
 import androidx.documentfile.provider.DocumentFile
 import android.net.Uri
 import android.os.StatFs
+import android.app.ActivityManager
+import android.os.Environment
+import kotlin.math.max
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -787,11 +790,44 @@ class MediaPilotWebService : Service() {
                     get("/api/v1/health") {
                         if (!requireAuthorization(call)) return@get
                         val engine = MediaPilotTorrentService.engine
+                        val memoryManager = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+                        val memoryInfo = ActivityManager.MemoryInfo()
+                        memoryManager.getMemoryInfo(memoryInfo)
+                        val runtime = Runtime.getRuntime()
+                        val appUsedMemory = max(0L, runtime.totalMemory() - runtime.freeMemory())
+                        val cpu = readCpuUsagePercent()
+                        val storageStat = StatFs(filesDir.absolutePath)
+                        val volumes = JSONArray()
+                        getExternalFilesDirs(null).forEachIndexed { index, directory ->
+                            val removable = directory != null && Environment.isExternalStorageRemovable(directory)
+                            val mounted = directory != null && directory.exists() && directory.canRead()
+                            val row = JSONObject()
+                                .put("kind", if (removable) "removable" else if (index == 0) "primary_external" else "external")
+                                .put("state", if (directory == null) "unavailable" else if (mounted) "mounted" else "disconnected")
+                                .put("available", mounted)
+                                .put("path_available", directory != null)
+                            if (mounted && directory != null) {
+                                runCatching {
+                                    val stat = StatFs(directory.absolutePath)
+                                    row.put("total_bytes", stat.totalBytes).put("available_bytes", stat.availableBytes)
+                                }
+                            }
+                            volumes.put(row)
+                        }
                         call.respondText(
                             JSONObject().put("api_version", "v1").put("service", "mediapilot")
                                 .put("status", if (engine?.isStarted() == true) "running" else "starting")
                                 .put("torrent_engine_started", engine?.isStarted() == true)
-                                .put("timestamp", System.currentTimeMillis()).toString(),
+                                .put("timestamp", System.currentTimeMillis())
+                                .put("cpu", JSONObject().put("usage_percent", cpu ?: JSONObject.NULL))
+                                .put("memory", JSONObject().put("app_used_bytes", appUsedMemory)
+                                    .put("app_max_bytes", runtime.maxMemory())
+                                    .put("system_available_bytes", memoryInfo.availMem)
+                                    .put("system_total_bytes", memoryInfo.totalMem))
+                                .put("storage", JSONObject().put("total_bytes", storageStat.totalBytes)
+                                    .put("available_bytes", storageStat.availableBytes)
+                                    .put("used_bytes", storageStat.totalBytes - storageStat.availableBytes))
+                                .put("volumes", volumes).toString(),
                             ContentType.Application.Json
                         )
                     }
@@ -1303,6 +1339,27 @@ class MediaPilotWebService : Service() {
         }
     }
 
+    private fun readCpuUsagePercent(): Double? {
+        return runCatching {
+            val values = File("/proc/stat").bufferedReader().useLines { lines ->
+                val first = lines.first { it.startsWith("cpu ") }.trim().split(Regex("\\s+")).drop(1).map { it.toLong() }
+                val idle = first[3] + (first.getOrNull(4) ?: 0L)
+                val total = first.sum()
+                idle to total
+            }
+            val prefs = getSharedPreferences("mediapilot_health", MODE_PRIVATE)
+            val previousIdle = prefs.getLong("cpu_idle", -1L)
+            val previousTotal = prefs.getLong("cpu_total", -1L)
+            prefs.edit().putLong("cpu_idle", values.first).putLong("cpu_total", values.second).apply()
+            if (previousIdle < 0 || previousTotal < 0) null
+            else {
+                val totalDelta = values.second - previousTotal
+                val idleDelta = values.first - previousIdle
+                if (totalDelta <= 0) null else ((1.0 - idleDelta.toDouble() / totalDelta) * 100.0).coerceIn(0.0, 100.0)
+            }
+        }.getOrNull()
+    }
+
     private fun serverSettingsPreferences() =
         getSharedPreferences("mediapilot_server_settings", MODE_PRIVATE)
 
@@ -1420,7 +1477,7 @@ function api(path){return fetch(path,{headers:{'X-MediaPilot-Token':token.value.
 function apiV1(path,options={}){return fetch('/api/v1'+path,{...options,headers:{'X-MediaPilot-Token':token.value.trim(),'Content-Type':'application/json',...(options.headers||{})}}).then(async r=>{const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error?.message||data.message||'Request failed ('+r.status+')');return data})}
 function bytes(n){if(!n)return '0 B';const u=['B','KB','MB','GB','TB'];let i=0,v=n;while(v>=1024&&i<u.length-1){v/=1024;i++}return v.toFixed(i?1:0)+' '+u[i]}
 function renderDownloads(rows){const root=$('#downloadQueue');root.replaceChildren();if(!rows.length){root.innerHTML='<div class="empty">No downloads in queue.</div>';return}rows.forEach(item=>{const card=document.createElement('div');card.className='release-card';const name=document.createElement('b');name.textContent=item.name||item.id;const meta=document.createElement('p');meta.className='muted';meta.textContent=item.state+' · '+Math.round(item.progress*100)+'% · '+bytes(item.downloaded_bytes)+' / '+bytes(item.total_bytes)+' · ↓ '+bytes(item.download_rate_bytes_per_second)+'/s · '+item.peers+' peers';const bar=document.createElement('div');bar.style.cssText='height:7px;background:#334258;border-radius:8px;overflow:hidden';const fill=document.createElement('div');fill.style.cssText='height:100%;width:'+Math.max(0,Math.min(100,item.progress*100))+'%;background:#c8f29b';bar.append(fill);const actions=document.createElement('div');actions.className='release-controls';if(!item.finished){const toggle=document.createElement('button');toggle.textContent=item.paused?'Resume':'Pause';toggle.addEventListener('click',async()=>{try{await apiV1('/downloads/'+encodeURIComponent(item.id)+'/'+(item.paused?'resume':'pause'),{method:'POST'});await refreshDashboard()}catch(e){status.textContent=e.message}});actions.append(toggle)}const remove=document.createElement('button');remove.textContent='Remove';remove.addEventListener('click',async()=>{if(!confirm('Remove this torrent from MediaPilot? Cancel keeps it in the queue.'))return;const deleteFiles=confirm('Delete downloaded data too? OK = delete files. Cancel = keep downloaded files.');try{await apiV1('/downloads/'+encodeURIComponent(item.id)+'/remove',{method:'POST',body:JSON.stringify({delete_files:deleteFiles})});await refreshDashboard()}catch(e){status.textContent=e.message}});actions.append(remove);card.append(name,meta,bar,actions);root.append(card)})}
-async function refreshDashboard(){try{const [health,queue,diag]=await Promise.all([apiV1('/health'),apiV1('/downloads'),apiV1('/diagnostics')]);const stats=$('#serverStats');stats.replaceChildren();[['Server',health.status],['Torrent engine',health.torrent_engine_started?'Running':'Starting'],['Downloads',String(queue.downloads.length)],['Active',String(queue.downloads.filter(x=>!x.paused&&!x.finished).length)]].forEach(([label,value])=>{const el=document.createElement('div');el.className='release-card';const b=document.createElement('b');b.textContent=value;const p=document.createElement('p');p.className='muted';p.textContent=label;el.append(b,p);stats.append(el)});renderDownloads(queue.downloads);$('#diagnostics').textContent=(diag.entries||[]).slice(0,12).join('\n')||'No recent diagnostics.';status.textContent='Connected · API v1'}catch(e){status.textContent=e.message}}
+async function refreshDashboard(){try{const [health,queue,diag]=await Promise.all([apiV1('/health'),apiV1('/downloads'),apiV1('/diagnostics')]);const stats=$('#serverStats');stats.replaceChildren();const cpu=health.cpu?.usage_percent,mem=health.memory||{},disk=health.storage||{};const cards=[['Server',health.status],['Torrent engine',health.torrent_engine_started?'Running':'Starting'],['CPU',cpu==null?'Measuring…':Number(cpu).toFixed(1)+'%'],['Memory',mem.system_total_bytes?bytes(mem.system_total_bytes-mem.system_available_bytes)+' / '+bytes(mem.system_total_bytes):'Unavailable'],['Storage',disk.total_bytes?bytes(disk.total_bytes-disk.available_bytes)+' / '+bytes(disk.total_bytes):'Unavailable'],['Downloads',String(queue.downloads.length)],['Active',String(queue.downloads.filter(x=>!x.paused&&!x.finished).length)]];cards.forEach(([label,value])=>{const el=document.createElement('div');el.className='release-card';const b=document.createElement('b');b.textContent=value;const p=document.createElement('p');p.className='muted';p.textContent=label;el.append(b,p);stats.append(el)});if(health.volumes?.length){const box=document.createElement('div');box.className='release-card';const heading=document.createElement('b');heading.textContent='External volumes';box.append(heading);health.volumes.forEach(v=>{const p=document.createElement('p');p.className='muted';p.textContent=v.kind+': '+v.state+(v.available_bytes!=null?' · '+bytes(v.available_bytes)+' free':'');box.append(p)});stats.append(box)}renderDownloads(queue.downloads);$('#diagnostics').textContent=(diag.entries||[]).slice(0,12).join('\\n')||'No recent diagnostics.';status.textContent='Connected · API v1'}catch(e){status.textContent=e.message}}
 $('#refreshDownloads').addEventListener('click',refreshDashboard);$('#pauseAll').addEventListener('click',async()=>{try{await apiV1('/downloads/pause-all',{method:'POST'});await refreshDashboard()}catch(e){status.textContent=e.message}});$('#resumeAll').addEventListener('click',async()=>{try{await apiV1('/downloads/resume-all',{method:'POST'});await refreshDashboard()}catch(e){status.textContent=e.message}});
 function titleName(x,type){return x.title||x.name||(type==='movie'?'Untitled movie':'Untitled show')}
 function posterCard(x,type){const b=document.createElement('button');b.className='poster';const img=document.createElement('img');img.loading='lazy';img.alt='';img.src=x.poster_path?'https://image.tmdb.org/t/p/w500'+x.poster_path:(x.poster||'');const name=document.createElement('span');name.className='name';name.textContent=titleName(x,type);const meta=document.createElement('span');meta.className='meta';const date=x.release_date||x.first_air_date||x.year||'';meta.textContent=[date.slice(0,4),x.vote_average?'★ '+Number(x.vote_average).toFixed(1):''].filter(Boolean).join(' · ');b.append(img,name,meta);b.addEventListener('click',()=>showDetails(x.id,type==='nsfw'?'movie':type));return b}
