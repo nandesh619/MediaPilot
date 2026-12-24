@@ -153,12 +153,6 @@ class MediaPilotTorrentEngine(
                 } catch (failure: Exception) {
                     try {
                         session.stop()
-                    } catch (shutdownFailure: Exception) {
-                        recordDiagnostic(
-                            "Native session shutdown failed: " +
-                                (shutdownFailure.message ?: shutdownFailure.javaClass.simpleName)
-                        )
-                        throw shutdownFailure
                     } finally {
                         started = false
                     }
@@ -522,6 +516,12 @@ class MediaPilotTorrentEngine(
                     shutdownResumeLatch = null
                     try {
                         session.stop()
+                    } catch (shutdownFailure: Exception) {
+                        recordDiagnostic(
+                            "Native session shutdown failed: " +
+                                (shutdownFailure.message ?: shutdownFailure.javaClass.simpleName)
+                        )
+                        throw shutdownFailure
                     } finally {
                         started = false
                     }
