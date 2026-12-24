@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.util.Collections
 
 class ProviderSearchCoordinator(
     private val providers: List<TorrentProvider>,
@@ -22,6 +23,7 @@ class ProviderSearchCoordinator(
         query: MediaQuery,
         enabledProviderIds: Set<String> = providers.map { it.id }.toSet(),
     ): Flow<ProviderSearchEvent> = channelFlow {
+        val seenReleaseKeys = Collections.synchronizedSet(mutableSetOf<String>())
         val eligible = providers
             .filter { it.id in enabledProviderIds && query.mediaType in it.supportedMedia }
             .distinctBy { it.id }
@@ -35,7 +37,8 @@ class ProviderSearchCoordinator(
                         }
                         val normalized = results
                             .filter { it.providerId == provider.id }
-                            .distinctBy { it.infoHash?.lowercase() ?: it.magnetUri ?: it.torrentUrl }
+                            .distinctBy { releaseIdentity(it) }
+                            .filter { seenReleaseKeys.add(releaseIdentity(it)) }
                         if (normalized.isNotEmpty()) {
                             send(ProviderSearchEvent.Results(provider.id, normalized))
                         }
@@ -91,4 +94,14 @@ class ProviderSearchCoordinator(
             }
         }
     }
+}
+
+private fun releaseIdentity(result: ProviderResult): String {
+    val hash = result.infoHash?.lowercase()?.takeIf { it.isNotBlank() } ?: result.magnetUri?.let { magnet ->
+        Regex("urn:btih:([a-zA-Z0-9]+)", RegexOption.IGNORE_CASE).find(magnet)?.groupValues?.getOrNull(1)?.lowercase()
+    }
+    if (!hash.isNullOrBlank()) return "hash:$hash"
+    val torrent = result.torrentUrl?.substringBefore('?')?.trimEnd('/')?.lowercase()
+    if (!torrent.isNullOrBlank()) return "url:$torrent"
+    return "magnet:" + result.magnetUri.orEmpty().substringBefore('&').lowercase()
 }
