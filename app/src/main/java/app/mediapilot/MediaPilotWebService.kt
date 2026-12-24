@@ -25,6 +25,10 @@ import app.mediapilot.providers.*
 import app.mediapilot.indexer.IndexerCategory
 import app.mediapilot.indexer.IndexerCatalog
 import app.mediapilot.library.LibraryCatalogStore
+import app.mediapilot.library.SafStorageAccess
+import androidx.documentfile.provider.DocumentFile
+import android.net.Uri
+import android.os.StatFs
 import kotlinx.coroutines.flow.collect
 import java.io.File
 
@@ -376,6 +380,39 @@ class MediaPilotWebService : Service() {
                             }
                         }
                         call.respondText(JSONObject().put("api_version", "v1").put("checked_at", System.currentTimeMillis()).put("results", statuses).toString(), ContentType.Application.Json)
+                    }
+                    get("/api/v1/storage") {
+                        if (!requireAuthorization(call)) return@get
+                        val libraryPrefs = getSharedPreferences("mediapilot_library", MODE_PRIVATE)
+                        val rawTree = libraryPrefs.getString("library_tree_uri", null)
+                        val library = JSONObject().put("configured", !rawTree.isNullOrBlank())
+                        if (rawTree.isNullOrBlank()) {
+                            library.put("state", "not_configured").put("available", false).put("folder_name", JSONObject.NULL)
+                        } else {
+                            val treeUri = runCatching { Uri.parse(rawTree) }.getOrNull()
+                            val inspected = treeUri?.let { runCatching { SafStorageAccess.inspectTree(this@MediaPilotWebService, it) }.getOrNull() }
+                            val folderName = treeUri?.let { runCatching { DocumentFile.fromTreeUri(this@MediaPilotWebService, it)?.name }.getOrNull() }
+                            library.put("state", inspected?.state?.name?.lowercase() ?: "unavailable")
+                                .put("available", inspected?.isAvailable == true)
+                                .put("folder_name", folderName ?: JSONObject.NULL)
+                        }
+                        val downloadDirectory = File(filesDir, "downloads")
+                        val downloadStorage = JSONObject()
+                            .put("mode", "app_private_internal")
+                            .put("configured", true)
+                            .put("available", downloadDirectory.parentFile?.canWrite() == true)
+                            .put("used_bytes", downloadDirectory.walkTopDown().filter { it.isFile }.sumOf { it.length() })
+                        runCatching {
+                            val stat = StatFs(downloadDirectory.parentFile?.absolutePath ?: filesDir.absolutePath)
+                            downloadStorage.put("available_bytes", stat.availableBytes)
+                        }
+                        call.respondText(
+                            JSONObject().put("api_version", "v1")
+                                .put("library", library)
+                                .put("downloads", downloadStorage)
+                                .toString(),
+                            ContentType.Application.Json
+                        )
                     }
                     get("/api/v1/settings") {
                         if (!requireAuthorization(call)) return@get
