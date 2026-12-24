@@ -50,7 +50,7 @@ object ImportJobStateMachine {
             ImportJobState.NEEDS_STORAGE, ImportJobState.NEEDS_REVIEW, ImportJobState.FAILED
         ),
         ImportJobState.FINALIZING to setOf(
-            ImportJobState.COMPLETED, ImportJobState.NEEDS_REVIEW, ImportJobState.FAILED
+            ImportJobState.COMPLETED, ImportJobState.RETRY_PENDING, ImportJobState.NEEDS_REVIEW, ImportJobState.FAILED
         ),
         ImportJobState.RETRY_PENDING to setOf(
             ImportJobState.COPYING, ImportJobState.NEEDS_STORAGE,
@@ -70,12 +70,16 @@ object ImportJobStateMachine {
     fun canTransition(from: ImportJobState, to: ImportJobState): Boolean =
         to in transitions.getValue(from)
 
-    /** A crash in these states is ambiguous; never delete source or auto-overwrite. */
+    /**
+     * In-flight jobs can safely retry through the digest-reconciling mover.
+     * If source cleanup already happened before the crash, the coordinator sees
+     * the missing source and escalates to NEEDS_REVIEW without touching destination.
+     */
     fun recoveryStateAfterProcessDeath(state: ImportJobState): ImportJobState? =
         when (state) {
             ImportJobState.COPYING,
             ImportJobState.VERIFYING,
-            ImportJobState.FINALIZING -> ImportJobState.NEEDS_REVIEW
+            ImportJobState.FINALIZING -> ImportJobState.RETRY_PENDING
             else -> null
         }
 }
