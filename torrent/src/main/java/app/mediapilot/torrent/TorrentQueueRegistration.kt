@@ -59,7 +59,7 @@ internal fun canonicalTorrentQueueEntries(
 ): List<TorrentQueueEntry> {
     val unique = LinkedHashMap<String, TorrentQueueEntry>()
     entries.forEach { entry ->
-        val id = canonicalId(entry.magnetUri)
+        val id = runCatching { canonicalId(entry.magnetUri) }.getOrNull() ?: return@forEach
         val normalized = entry.copy(id = id)
         val current = unique[id]
         // Prefer the already-canonical row so migration never overwrites its
