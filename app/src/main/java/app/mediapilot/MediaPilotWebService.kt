@@ -377,6 +377,46 @@ class MediaPilotWebService : Service() {
                         }
                         call.respondText(JSONObject().put("api_version", "v1").put("checked_at", System.currentTimeMillis()).put("results", statuses).toString(), ContentType.Application.Json)
                     }
+                    get("/api/v1/settings") {
+                        if (!requireAuthorization(call)) return@get
+                        val prefs = serverSettingsPreferences()
+                        call.respondText(
+                            JSONObject().put("api_version", "v1")
+                                .put("default_resolution", prefs.getString("default_resolution", "1080p"))
+                                .put("default_audio_language", prefs.getString("default_audio_language", "English"))
+                                .toString(),
+                            ContentType.Application.Json
+                        )
+                    }
+                    put("/api/v1/settings") {
+                        if (!requireAuthorization(call)) return@put
+                        val body = try {
+                            JSONObject(call.receiveText())
+                        } catch (_: Exception) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_SETTINGS_BODY", "A valid JSON settings object is required")
+                            return@put
+                        }
+                        val prefs = serverSettingsPreferences()
+                        val resolution = if (body.has("default_resolution")) body.optString("default_resolution") else prefs.getString("default_resolution", "1080p").orEmpty()
+                        val audioLanguage = if (body.has("default_audio_language")) body.optString("default_audio_language") else prefs.getString("default_audio_language", "English").orEmpty()
+                        if (resolution !in listOf("2160p", "1080p", "720p", "576p", "480p")) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_DEFAULT_RESOLUTION", "default_resolution must be 2160p, 1080p, 720p, 576p or 480p")
+                            return@put
+                        }
+                        if (audioLanguage !in listOf("English", "Hindi")) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_DEFAULT_AUDIO_LANGUAGE", "default_audio_language must be English or Hindi")
+                            return@put
+                        }
+                        prefs.edit().putString("default_resolution", resolution)
+                            .putString("default_audio_language", audioLanguage).apply()
+                        call.respondText(
+                            JSONObject().put("api_version", "v1")
+                                .put("default_resolution", resolution)
+                                .put("default_audio_language", audioLanguage)
+                                .put("status", "saved").toString(),
+                            ContentType.Application.Json
+                        )
+                    }
                     get("/api/v1/health") {
                         if (!requireAuthorization(call)) return@get
                         val engine = MediaPilotTorrentService.engine
@@ -652,6 +692,9 @@ class MediaPilotWebService : Service() {
             call.respond(HttpStatusCode.BadGateway, error.message ?: "TMDB request failed")
         }
     }
+
+    private fun serverSettingsPreferences() =
+        getSharedPreferences("mediapilot_server_settings", MODE_PRIVATE)
 
     private fun indexerPreferences() =
         getSharedPreferences("mediapilot_indexers", MODE_PRIVATE)
