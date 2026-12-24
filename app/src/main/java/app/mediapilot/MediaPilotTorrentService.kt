@@ -172,70 +172,110 @@ class MediaPilotTorrentService : Service() {
 
 
     private suspend fun planQueuedImports() {
-        val apiKey = getSharedPreferences("mediapilot", MODE_PRIVATE).getString("tmdb_api_key", "").orEmpty().trim()
-        if (apiKey.isBlank()) return
-        val planPrefs = getSharedPreferences(IMPORT_PLAN_PREFS, MODE_PRIVATE)
-        val plans = runCatching { JSONObject(planPrefs.getString(IMPORT_PLANS_KEY, "{}").orEmpty()) }.getOrDefault(JSONObject())
+        val pendingJobs = importJobStore.listJobsNeedingMetadata()
+        if (pendingJobs.isEmpty()) return
+        val apiKey = getSharedPreferences("mediapilot", MODE_PRIVATE)
+            .getString("tmdb_api_key", "").orEmpty().trim()
         val client = TmdbClient()
-        (importJobStore.listQueuedJobs() + importJobStore.listCompletedJobs())
-            .distinctBy { it.id }
-            .forEach { job ->
-            if (plans.has(job.id)) return@forEach
-            val fileName = job.sourcePath.substringAfterLast('/').substringAfterLast('\\')
+
+        pendingJobs.forEach { job ->
+            val fileName = job.sourcePath.substringAfterLast('/').substringAfterLast('\\\\')
             val parsed = MediaFilenameParser.parse(fileName)
-            val parsedTitle = parsed.title?.takeIf { it.isNotBlank() } ?: return@forEach
-            if (parsed.kind == app.mediapilot.library.ParsedMediaKind.UNKNOWN) return@forEach
             try {
-                val mediaType = if (parsed.kind == app.mediapilot.library.ParsedMediaKind.MOVIE) TmdbMediaType.MOVIE else TmdbMediaType.TV
-                val results = client.search(apiKey, parsedTitle, mediaType)
-                val episodes = if (mediaType == TmdbMediaType.TV && parsed.kind == app.mediapilot.library.ParsedMediaKind.EPISODE) {
-                    val series = app.mediapilot.library.MediaIdentityResolver.resolve(parsed, results).selected
-                    val seasonNumber = parsed.season
-                    if (series != null && seasonNumber != null) client.getSeasonEpisodes(apiKey, series.tmdbId, seasonNumber) else emptyList()
-                } else emptyList()
-                val plan = MediaImportPlanner.plan(job.relativePath, parsed, results, episodes)
-                if (plan.status == MediaImportPlanStatus.READY && job.state == app.mediapilot.library.ImportJobState.QUEUED) {
+                val parsedTitle = parsed.title?.takeIf { it.isNotBlank() }
+                val plan = if (parsed.kind == app.mediapilot.library.ParsedMediaKind.UNKNOWN ||
+                    parsedTitle == null
+                ) {
+                    MediaImportPlanner.plan(job.relativePath, parsed, emptyList())
+                } else {
+                    // Keep valid media jobs pending until a key is configured. This
+                    // allows a later Settings update to identify already-imported files.
+                    if (apiKey.isBlank()) return@forEach
+                    val mediaType = if (parsed.kind == app.mediapilot.library.ParsedMediaKind.MOVIE) {
+                        TmdbMediaType.MOVIE
+                    } else {
+                        TmdbMediaType.TV
+                    }
+                    val results = client.search(apiKey, parsedTitle, mediaType)
+                    val episodes = if (
+                        mediaType == TmdbMediaType.TV &&
+                        parsed.kind == app.mediapilot.library.ParsedMediaKind.EPISODE
+                    ) {
+                        val series = app.mediapilot.library.MediaIdentityResolver.resolve(parsed, results).selected
+                        val seasonNumber = parsed.season
+                        if (series != null && seasonNumber != null) {
+                            client.getSeasonEpisodes(apiKey, series.tmdbId, seasonNumber)
+                        } else {
+                            emptyList()
+                        }
+                    } else {
+                        emptyList()
+                    }
+                    MediaImportPlanner.plan(job.relativePath, parsed, results, episodes)
+                }
+
+                if (plan.status == MediaImportPlanStatus.READY &&
+                    job.state == app.mediapilot.library.ImportJobState.QUEUED
+                ) {
                     importJobStore.updateQueuedRelativePath(job.id, plan.relativePath)
                 }
-                val json = JSONObject().apply {
-                    put("status", plan.status.name); put("relative_path", plan.relativePath)
-                    put("tmdb_id", plan.tmdbId ?: JSONObject.NULL); put("media_type", plan.mediaType ?: JSONObject.NULL)
-                    put("title", plan.displayTitle ?: parsed.title); put("year", plan.year ?: JSONObject.NULL)
-                    put("season", plan.season ?: JSONObject.NULL); put("episodes", JSONArray(plan.episodes))
-                    put("review_reason", plan.reviewReason ?: JSONObject.NULL); put("catalogued", false)
+                val metadata = JSONObject().apply {
+                    put("status", plan.status.name)
+                    put("relative_path", plan.relativePath)
+                    put("tmdb_id", plan.tmdbId ?: JSONObject.NULL)
+                    put("media_type", plan.mediaType ?: JSONObject.NULL)
+                    put("title", plan.displayTitle ?: parsedTitle.orEmpty())
+                    put("year", plan.year ?: JSONObject.NULL)
+                    put("season", plan.season ?: JSONObject.NULL)
+                    put("episodes", JSONArray(plan.episodes))
+                    put("review_reason", plan.reviewReason ?: JSONObject.NULL)
+                    put("catalogued", false)
                 }
-                plans.put(job.id, json)
-                planPrefs.edit().putString(IMPORT_PLANS_KEY, plans.toString()).apply()
+                importJobStore.updateMetadataJson(job.id, metadata.toString())
             } catch (failure: Exception) {
-                updateNotificationText("Media identification will retry: " + (failure.message ?: failure.javaClass.simpleName))
+                updateNotificationText("Media identification will retry: " +
+                    (failure.message ?: failure.javaClass.simpleName))
             }
         }
     }
 
     private fun registerCompletedImports() {
-        val planPrefs = getSharedPreferences(IMPORT_PLAN_PREFS, MODE_PRIVATE)
-        val plans = runCatching { JSONObject(planPrefs.getString(IMPORT_PLANS_KEY, "{}").orEmpty()) }.getOrDefault(JSONObject())
         val catalog = LibraryCatalogStore(this)
         try {
             importJobStore.listCompletedJobs().forEach { job ->
-                val plan = plans.optJSONObject(job.id) ?: return@forEach
-                if (plan.optBoolean("catalogued") || plan.optString("status") != MediaImportPlanStatus.READY.name) return@forEach
-                val tmdbId = plan.optInt("tmdb_id", -1).takeIf { it > 0 } ?: return@forEach
-                val mediaType = plan.optString("media_type").takeIf { it == "movie" || it == "tv" } ?: return@forEach
+                val metadata = runCatching { JSONObject(job.metadataJson ?: return@forEach) }
+                    .getOrNull() ?: return@forEach
+                if (metadata.optBoolean("catalogued") ||
+                    metadata.optString("status") != MediaImportPlanStatus.READY.name
+                ) return@forEach
+                val tmdbId = metadata.optInt("tmdb_id", -1).takeIf { it > 0 } ?: return@forEach
+                val mediaType = metadata.optString("media_type")
+                    .takeIf { it == "movie" || it == "tv" } ?: return@forEach
                 val destinationUri = job.destinationUri ?: return@forEach
-                val episode = plan.optJSONArray("episodes")?.optInt(0) ?: 0
-                val seasonNumber = plan.optInt("season", -1).takeIf { it >= 0 } ?: 0
-                val itemId = if (mediaType == "movie") "movie:$tmdbId:${job.id}" else "tv:$tmdbId:$seasonNumber:$episode:${job.id}"
+                val episode = metadata.optJSONArray("episodes")?.optInt(0) ?: 0
+                val seasonNumber = metadata.optInt("season", -1).takeIf { it >= 0 } ?: 0
+                val itemId = if (mediaType == "movie") {
+                    "movie:$tmdbId:${job.id}"
+                } else {
+                    "tv:$tmdbId:$seasonNumber:$episode:${job.id}"
+                }
                 catalog.upsert(LibraryCatalogItem(
-                    id = itemId, tmdbId = tmdbId, mediaType = mediaType, title = plan.optString("title"),
-                    year = plan.optInt("year", -1).takeIf { it > 0 }, relativePath = job.relativePath,
-                    documentUri = destinationUri, volumeId = job.destinationVolumeId,
+                    id = itemId,
+                    tmdbId = tmdbId,
+                    mediaType = mediaType,
+                    title = metadata.optString("title"),
+                    year = metadata.optInt("year", -1).takeIf { it > 0 },
+                    relativePath = job.relativePath,
+                    documentUri = destinationUri,
+                    volumeId = job.destinationVolumeId,
                     availability = CatalogAvailability.AVAILABLE
                 ))
-                plan.put("catalogued", true); plans.put(job.id, plan)
-                planPrefs.edit().putString(IMPORT_PLANS_KEY, plans.toString()).apply()
+                metadata.put("catalogued", true)
+                importJobStore.updateMetadataJson(job.id, metadata.toString())
             }
-        } finally { catalog.close() }
+        } finally {
+            catalog.close()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -329,8 +369,6 @@ class MediaPilotTorrentService : Service() {
     }
 
     companion object {
-        private const val IMPORT_PLAN_PREFS = "mediapilot_import_plans"
-        private const val IMPORT_PLANS_KEY = "plans"
         private const val CHANNEL_ID = "mediapilot_downloads"
         private const val NOTIFICATION_ID = 4102
         private const val MONITOR_INTERVAL_MS = 1_000L
