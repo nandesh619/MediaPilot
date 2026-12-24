@@ -42,6 +42,7 @@ import android.net.Uri
 import android.os.StatFs
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runBlocking
 import java.io.File
 
 private data class TmdbMediaMetadata(val adult: Boolean, val canonicalTitle: String, val year: Int?)
@@ -123,7 +124,7 @@ class MediaPilotWebService : Service() {
                             respondApiError(call, HttpStatusCode.BadRequest, "INVALID_BODY", "A valid JSON body is required")
                             return@post
                         }
-                        val peer = call.request.origin.remoteHost.ifBlank { "unknown-peer" }
+                        val peer = call.request.local.remoteHost.ifBlank { "unknown-peer" }
                         val limiter = MediaPilotLoginRateLimiter.processWide
                         val retryAfter = limiter.retryAfterMillis(peer)
                         if (retryAfter != null) {
@@ -511,7 +512,7 @@ class MediaPilotWebService : Service() {
                                 }
                             val torrentId = MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use { ownership ->
                                 ownership.withResourceLock {
-                                    val addedId = engine.addMagnet(best.result.magnetUri!!, File(filesDir, "downloads"))
+                                    val addedId = runBlocking { engine.addMagnet(best.result.magnetUri!!, File(filesDir, "downloads")) }
                                     ownership.assign(addedId, OwnedResourceType.DOWNLOAD, principal.userId)
                                     addedId
                                 }
@@ -850,14 +851,14 @@ class MediaPilotWebService : Service() {
                                     ownership.removeOwner(id, OwnedResourceType.DOWNLOAD, session.account.id)
                                     if (ownership.hasOwners(id, OwnedResourceType.DOWNLOAD)) {
                                         "detached"
-                                    } else if (!engine.remove(id, deleteFiles)) {
+                                    } else if (!runBlocking { engine.remove(id, deleteFiles) }) {
                                         ownership.assign(id, OwnedResourceType.DOWNLOAD, session.account.id)
                                         "missing"
                                     } else {
                                         ownership.remove(id, OwnedResourceType.DOWNLOAD)
                                         "removed"
                                     }
-                                } else if (!engine.remove(id, deleteFiles)) {
+                                } else if (!runBlocking { engine.remove(id, deleteFiles) }) {
                                     "missing"
                                 } else {
                                     ownership.remove(id, OwnedResourceType.DOWNLOAD)
