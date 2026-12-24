@@ -319,7 +319,7 @@ class MediaPilotWebService : Service() {
                             call.respond(HttpStatusCode.BadRequest, "Provide a valid type and id")
                             return@get
                         }
-                        proxyTmdb(call, "/$type/$id", mapOf("append_to_response" to "credits,videos,watch/providers"))
+                        proxyTmdb(call, "/$type/$id", mapOf("append_to_response" to "credits,videos,watch/providers"), enforceAdultAccess = true)
                     }
                     get("/api/releases") {
                         if (!requireAuthorization(call)) return@get
@@ -856,6 +856,7 @@ class MediaPilotWebService : Service() {
                                             .put("year", item.year ?: JSONObject.NULL)
                                             .put("relative_path", item.relativePath)
                                             .put("availability", item.availability.name.lowercase())
+                                            .put("nsfw_classification", item.nsfwClassification.name.lowercase())
                                             .put("updated_at", item.updatedAt))
                                         .toString(),
                                     ContentType.Application.Json
@@ -1070,7 +1071,12 @@ class MediaPilotWebService : Service() {
         return false
     }
 
-    private suspend fun proxyTmdb(call: ApplicationCall, path: String, parameters: Map<String, String>) {
+    private suspend fun proxyTmdb(
+        call: ApplicationCall,
+        path: String,
+        parameters: Map<String, String>,
+        enforceAdultAccess: Boolean = false
+    ) {
         val apiKey = getSharedPreferences("mediapilot", MODE_PRIVATE)
             .getString("tmdb_api_key", "").orEmpty()
         if (apiKey.isBlank()) {
@@ -1094,6 +1100,14 @@ class MediaPilotWebService : Service() {
                     val message = runCatching { JSONObject(body).optString("status_message") }.getOrNull()
                     call.respond(HttpStatusCode.BadGateway, message?.takeIf { it.isNotBlank() } ?: "TMDB request failed (HTTP $code)")
                 } else {
+                    if (enforceAdultAccess) {
+                        val adult = runCatching { JSONObject(body).optBoolean("adult", false) }.getOrDefault(false)
+                        val principal = resolvePrincipal(call)
+                        if (adult && (principal == null || !canAccessCatalogItem(principal, NsfwClassification.NSFW))) {
+                            respondApiError(call, HttpStatusCode.NotFound, "MEDIA_NOT_FOUND", "Media item does not exist")
+                            return
+                        }
+                    }
                     call.respondText(body, ContentType.Application.Json)
                 }
             } finally {
