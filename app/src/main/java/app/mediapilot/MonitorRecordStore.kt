@@ -111,4 +111,31 @@ internal object MonitorRecordStore {
         MonitoringWorker.schedule(context, id, 6)
         RssMonitorWorker.ensureScheduled(context)
     }
+    fun list(context: Context): JSONArray = synchronized(lock) {
+        records(context).second
+    }
+
+    fun remove(context: Context, id: String): Boolean {
+        val removed = synchronized(lock) {
+            val (prefs, rows) = records(context)
+            val kept = JSONArray()
+            var found = false
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                if (row.optString("id") == id) {
+                    found = true
+                } else {
+                    kept.put(row)
+                }
+            }
+            if (found) {
+                check(prefs.edit().putString(MonitoringWorker.KEY_RECORDS, kept.toString()).commit()) {
+                    "Unable to remove wanted-title monitor"
+                }
+            }
+            found
+        }
+        if (removed) WorkManager.getInstance(context).cancelUniqueWork("mediapilot-monitor-$id")
+        return removed
+    }
 }

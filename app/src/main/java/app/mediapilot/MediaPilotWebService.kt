@@ -50,7 +50,7 @@ class MediaPilotWebService : Service() {
         if (server == null) {
             server = embeddedServer(CIO, host = "0.0.0.0", port = PORT) {
                 routing {
-                    get("/") { call.respondText(WEB_PAGE, ContentType.Text.Html) }
+                    get("/") { call.respondText(assets.open("mediapilot-web.html").bufferedReader().use { it.readText() }, ContentType.Text.Html) }
                     get("/api/status") {
                         if (!authorized(call.request.headers["X-MediaPilot-Token"])) {
                             call.respond(HttpStatusCode.Unauthorized, "Unauthorized")
@@ -291,6 +291,48 @@ class MediaPilotWebService : Service() {
                             return@get
                         }
                         proxyTmdb(call, "/$type/$id/recommendations", emptyMap())
+                    }
+
+                    get("/api/v1/wanted") {
+                        if (!requireAuthorization(call)) return@get
+                        val rows = MonitorRecordStore.list(this@MediaPilotWebService)
+                        call.respondText(
+                            JSONObject().put("api_version", "v1").put("wanted", rows).toString(),
+                            ContentType.Application.Json
+                        )
+                    }
+                    delete("/api/v1/wanted/{id}") {
+                        if (!requireAuthorization(call)) return@delete
+                        val id = call.parameters["id"].orEmpty()
+                        if (id.isBlank()) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_ID", "A wanted item id is required")
+                            return@delete
+                        }
+                        if (!MonitorRecordStore.remove(this@MediaPilotWebService, id)) {
+                            respondApiError(call, HttpStatusCode.NotFound, "WANTED_NOT_FOUND", "Wanted item does not exist")
+                        } else {
+                            call.respondText(JSONObject().put("api_version", "v1").put("status", "removed").put("id", id).toString(), ContentType.Application.Json)
+                        }
+                    }
+                    get("/api/v1/indexers") {
+                        if (!requireAuthorization(call)) return@get
+                        val catalog = IndexerCatalog.builtIn()
+                        val rows = JSONArray()
+                        catalog.descriptors().forEach { item ->
+                            rows.put(JSONObject()
+                                .put("id", item.id)
+                                .put("name", item.displayName)
+                                .put("category", item.category.name.lowercase())
+                                .put("media_type", if (item.mediaType == MediaType.MOVIE) "movie" else "tv")
+                                .put("free", item.isFree)
+                                .put("requires_authentication", item.requiresAuthentication)
+                                .put("enabled", item.isFree && !item.requiresAuthentication)
+                                .put("health", "not_checked"))
+                        }
+                        call.respondText(
+                            JSONObject().put("api_version", "v1").put("indexers", rows).toString(),
+                            ContentType.Application.Json
+                        )
                     }
                     get("/api/v1/health") {
                         if (!requireAuthorization(call)) return@get
