@@ -80,6 +80,27 @@ class MediaPilotAccountStore(context: Context) :
         return account
     }
 
+    /** Create the one and only initial Root account atomically. */
+    @Synchronized
+    fun enrollInitialRoot(username: String, displayName: String, password: CharArray): MediaPilotAccount {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val rootExists = db.rawQuery("SELECT 1 FROM accounts WHERE role = ? LIMIT 1", arrayOf(MediaPilotRole.ROOT.name))
+                .use { it.moveToFirst() }
+            check(!rootExists) { "Root account has already been enrolled." }
+            val account = createAccount(username, displayName, MediaPilotRole.ROOT, password, nsfwAllowed = false)
+            db.setTransactionSuccessful()
+            return account
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun hasRootAccount(): Boolean =
+        readableDatabase.rawQuery("SELECT 1 FROM accounts WHERE role = ? LIMIT 1", arrayOf(MediaPilotRole.ROOT.name))
+            .use { it.moveToFirst() }
+
     fun authenticate(username: String, password: CharArray): MediaPilotAccount? {
         val stored = readableDatabase.query("accounts", null, "username = ?",
             arrayOf(username.trim().lowercase()), null, null, null).use {
