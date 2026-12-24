@@ -68,7 +68,11 @@ class MediaPilotTorrentService : Service() {
             // transient start/monitoring failures without reopening the SQLite store.
             try {
                 importJobStore.recoverInterruptedJobs()
+                // Identify queued media before recovery moves files. Also revisit
+                // completed jobs so a missing/late TMDB key never loses catalogue metadata.
+                planQueuedImports()
                 val summary = importRecovery.runOnce()
+                registerCompletedImports()
                 if (summary.needsReview > 0 || summary.failed > 0) {
                     updateNotificationText("Import recovery: ${summary.needsReview} need review, ${summary.failed} retrying")
                 }
@@ -173,7 +177,9 @@ class MediaPilotTorrentService : Service() {
         val planPrefs = getSharedPreferences(IMPORT_PLAN_PREFS, MODE_PRIVATE)
         val plans = runCatching { JSONObject(planPrefs.getString(IMPORT_PLANS_KEY, "{}").orEmpty()) }.getOrDefault(JSONObject())
         val client = TmdbClient()
-        importJobStore.listQueuedJobs().forEach { job ->
+        (importJobStore.listQueuedJobs() + importJobStore.listCompletedJobs())
+            .distinctBy { it.id }
+            .forEach { job ->
             if (plans.has(job.id)) return@forEach
             val fileName = job.sourcePath.substringAfterLast('/').substringAfterLast('\\')
             val parsed = MediaFilenameParser.parse(fileName)
@@ -188,7 +194,9 @@ class MediaPilotTorrentService : Service() {
                     if (series != null && seasonNumber != null) client.getSeasonEpisodes(apiKey, series.tmdbId, seasonNumber) else emptyList()
                 } else emptyList()
                 val plan = MediaImportPlanner.plan(job.relativePath, parsed, results, episodes)
-                if (plan.status == MediaImportPlanStatus.READY) importJobStore.updateQueuedRelativePath(job.id, plan.relativePath)
+                if (plan.status == MediaImportPlanStatus.READY && job.state == app.mediapilot.library.ImportJobState.QUEUED) {
+                    importJobStore.updateQueuedRelativePath(job.id, plan.relativePath)
+                }
                 val json = JSONObject().apply {
                     put("status", plan.status.name); put("relative_path", plan.relativePath)
                     put("tmdb_id", plan.tmdbId ?: JSONObject.NULL); put("media_type", plan.mediaType ?: JSONObject.NULL)
