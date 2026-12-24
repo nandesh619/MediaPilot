@@ -3,7 +3,10 @@ package app.mediapilot.server
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class MediaPilotApiContractTest {
     @Test fun errorEnvelopeHasStableVersionCodeAndMessageFields() {
         val envelope = MediaPilotApiContract.errorEnvelope("INVALID_PLAYBACK_STATE", "Playback position is invalid.")
