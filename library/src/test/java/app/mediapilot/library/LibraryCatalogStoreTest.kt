@@ -10,6 +10,29 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class LibraryCatalogStoreTest {
+    @Test fun nsfwClassificationDefaultsToUnknownAndPersistsAcrossReopen() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication() as Context
+        context.deleteDatabase("mediapilot_library_catalog.db")
+        val first = LibraryCatalogStore(context)
+        first.upsert(
+            LibraryCatalogItem(
+                id = "movie:99", tmdbId = 99, mediaType = "movie", title = "Unclassified",
+                year = 2024, relativePath = "Unclassified.mkv",
+                documentUri = "content://media/document/99", volumeId = "usb"
+            )
+        )
+        assertEquals(NsfwClassification.UNKNOWN, first.get("movie:99")?.nsfwClassification)
+        assertTrue(first.updateNsfwClassification("movie:99", NsfwClassification.NSFW))
+        first.close()
+
+        val second = LibraryCatalogStore(context)
+        assertEquals(NsfwClassification.NSFW, second.get("movie:99")?.nsfwClassification)
+        assertTrue(second.updateNsfwClassification("movie:99", NsfwClassification.SAFE))
+        assertEquals(NsfwClassification.SAFE, second.get("movie:99")?.nsfwClassification)
+        second.close()
+        context.deleteDatabase("mediapilot_library_catalog.db")
+    }
+
     @Test fun upsertAndAvailabilitySurviveStoreReopen() {
         val context = org.robolectric.RuntimeEnvironment.getApplication() as Context
         context.deleteDatabase("mediapilot_library_catalog.db")
