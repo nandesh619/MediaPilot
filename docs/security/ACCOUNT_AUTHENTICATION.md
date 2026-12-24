@@ -83,3 +83,14 @@ The MediaPilot website is the primary account interface. It uses the account API
 - Protected website APIs use Bearer sessions. The website does not save or use the legacy shared owner token after first-time enrollment.
 
 The public GET /api/v1/auth/status endpoint returns only whether a Root account exists. It does not return account details or secrets.
+
+ 
+## Per-user request and download ownership
+
+- Automatic requests are assigned to the authenticated account. Wanted-title records include the requesting account ID, and a separate SQLite ownership database records wanted and download ownership.
+- When a direct automatic request or monitored wanted item adds a torrent, the torrent engine returns its canonical info-hash and the server stores it against the requesting account.
+- The downloads endpoint returns all downloads to Root and only owned downloads to Normal/Restricted users. Per-download pause, resume, and remove routes enforce the same owner-or-Root check and return 404 for resources owned by another account.
+- Remove still requires an explicit delete_files boolean for every user.
+- Wanted-list reads and deletion use the same owner-or-Root rule. Scheduled monitor jobs preserve the requester ID and attach ownership when they later add a torrent.
+- Existing queue entries with no ownership record remain Root-only; they are not automatically assigned to a user.
+- Global pause-all/resume-all and direct magnet injection remain Root-only.
