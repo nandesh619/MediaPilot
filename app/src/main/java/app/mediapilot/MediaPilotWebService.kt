@@ -61,17 +61,24 @@ class MediaPilotWebService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            server?.stop(500, 1000)
+            val stoppingServer = server
             server = null
-            getSharedPreferences("mediapilot", MODE_PRIVATE).edit().putBoolean(RUNNING_PREF, false).apply()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            try {
+                stoppingServer?.stop(500, 1000)
+            } catch (failure: Exception) {
+                android.util.Log.w("MediaPilotWebService", "Web server stop reported an error", failure)
+            } finally {
+                getSharedPreferences("mediapilot", MODE_PRIVATE).edit()
+                    .putBoolean(RUNNING_PREF, false).apply()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+            }
             return START_NOT_STICKY
         }
 
         startForeground(NOTIFICATION_ID, buildNotification())
         if (server == null) {
-            server = embeddedServer(CIO, host = "0.0.0.0", port = PORT) {
+            server = runCatching { embeddedServer(CIO, host = "0.0.0.0", port = PORT) {
                 routing {
                     get("/") { call.respondText(assets.open("mediapilot-web.html").bufferedReader().use { it.readText() }, ContentType.Text.Html) }
 
@@ -1163,7 +1170,13 @@ class MediaPilotWebService : Service() {
                         call.respondText(JSONObject().put("api_version", "v1").put("entries", rows).toString(), ContentType.Application.Json)
                     }
                 }
-            }.start(wait = false)
+            }.start(wait = false) }.getOrElse { failure ->
+                android.util.Log.e("MediaPilotWebService", "Web server failed to start", failure)
+                getSharedPreferences("mediapilot", MODE_PRIVATE).edit().putBoolean(RUNNING_PREF, false).apply()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
             getSharedPreferences("mediapilot", MODE_PRIVATE).edit().putBoolean(RUNNING_PREF, true).apply()
         }
         return START_STICKY
@@ -1395,10 +1408,17 @@ class MediaPilotWebService : Service() {
     }
 
     override fun onDestroy() {
-        server?.stop(500, 1000)
+        val stoppingServer = server
         server = null
-        getSharedPreferences("mediapilot", MODE_PRIVATE).edit().putBoolean(RUNNING_PREF, false).apply()
-        super.onDestroy()
+        try {
+            stoppingServer?.stop(500, 1000)
+        } catch (failure: Exception) {
+            android.util.Log.w("MediaPilotWebService", "Web server shutdown reported an error", failure)
+        } finally {
+            getSharedPreferences("mediapilot", MODE_PRIVATE).edit()
+                .putBoolean(RUNNING_PREF, false).apply()
+            super.onDestroy()
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
