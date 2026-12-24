@@ -24,6 +24,7 @@ import java.net.URLEncoder
 import app.mediapilot.providers.*
 import app.mediapilot.indexer.IndexerCategory
 import app.mediapilot.indexer.IndexerCatalog
+import app.mediapilot.library.LibraryCatalogStore
 import kotlinx.coroutines.flow.collect
 import java.io.File
 
@@ -373,6 +374,94 @@ class MediaPilotWebService : Service() {
                             }
                         } catch (error: Exception) {
                             respondApiError(call, HttpStatusCode.Conflict, "REMOVE_FAILED", error.message ?: "Could not remove torrent")
+                        }
+                    }
+                    get("/api/v1/library") {
+                        if (!requireAuthorization(call)) return@get
+                        val limit = call.request.queryParameters["limit"]?.toIntOrNull() ?: 50
+                        val offset = call.request.queryParameters["offset"]?.toIntOrNull() ?: 0
+                        val query = call.request.queryParameters["q"].orEmpty().trim()
+                        val availability = call.request.queryParameters["availability"]
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { value ->
+                                runCatching {
+                                    app.mediapilot.library.CatalogAvailability.valueOf(value.uppercase())
+                                }.getOrNull()
+                            }
+                        if (limit !in 1..100 || offset < 0 ||
+                            (call.request.queryParameters["availability"]?.isNotBlank() == true && availability == null)
+                        ) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_LIBRARY_QUERY",
+                                "limit must be 1..100, offset must be non-negative, and availability must be available, storage_offline or missing")
+                            return@get
+                        }
+                        val catalog = app.mediapilot.library.LibraryCatalogStore(this@MediaPilotWebService)
+                        try {
+                            val all = catalog.list(availability)
+                            val filtered = if (query.isBlank()) all else all.filter {
+                                it.title.contains(query, ignoreCase = true) ||
+                                    it.relativePath.contains(query, ignoreCase = true)
+                            }
+                            val page = filtered.drop(offset).take(limit)
+                            val rows = JSONArray()
+                            page.forEach { item ->
+                                rows.put(JSONObject()
+                                    .put("id", item.id)
+                                    .put("tmdb_id", item.tmdbId ?: JSONObject.NULL)
+                                    .put("media_type", item.mediaType)
+                                    .put("title", item.title)
+                                    .put("year", item.year ?: JSONObject.NULL)
+                                    .put("relative_path", item.relativePath)
+                                    .put("availability", item.availability.name.lowercase())
+                                    .put("updated_at", item.updatedAt))
+                            }
+                            call.respondText(
+                                JSONObject().put("api_version", "v1")
+                                    .put("total", filtered.size)
+                                    .put("limit", limit).put("offset", offset)
+                                    .put("items", rows).toString(),
+                                ContentType.Application.Json
+                            )
+                        } catch (error: Exception) {
+                            respondApiError(call, HttpStatusCode.InternalServerError, "LIBRARY_LIST_FAILED",
+                                error.message ?: "Could not read library catalogue")
+                        } finally {
+                            catalog.close()
+                        }
+                    }
+                    get("/api/v1/library/{id}") {
+                        if (!requireAuthorization(call)) return@get
+                        val id = call.parameters["id"].orEmpty()
+                        if (id.isBlank()) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_LIBRARY_ID", "A library item id is required")
+                            return@get
+                        }
+                        val catalog = app.mediapilot.library.LibraryCatalogStore(this@MediaPilotWebService)
+                        try {
+                            val item = catalog.get(id)
+                            if (item == null) {
+                                respondApiError(call, HttpStatusCode.NotFound, "LIBRARY_ITEM_NOT_FOUND", "Library item does not exist")
+                            } else {
+                                call.respondText(
+                                    JSONObject().put("api_version", "v1")
+                                        .put("item", JSONObject()
+                                            .put("id", item.id)
+                                            .put("tmdb_id", item.tmdbId ?: JSONObject.NULL)
+                                            .put("media_type", item.mediaType)
+                                            .put("title", item.title)
+                                            .put("year", item.year ?: JSONObject.NULL)
+                                            .put("relative_path", item.relativePath)
+                                            .put("availability", item.availability.name.lowercase())
+                                            .put("updated_at", item.updatedAt))
+                                        .toString(),
+                                    ContentType.Application.Json
+                                )
+                            }
+                        } catch (error: Exception) {
+                            respondApiError(call, HttpStatusCode.InternalServerError, "LIBRARY_ITEM_FAILED",
+                                error.message ?: "Could not read library item")
+                        } finally {
+                            catalog.close()
                         }
                     }
                     get("/api/v1/diagnostics") {
