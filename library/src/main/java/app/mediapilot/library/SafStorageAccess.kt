@@ -51,28 +51,33 @@ object SafStorageAccess {
             false
         } catch (_: IllegalArgumentException) {
             false
+        } catch (_: RuntimeException) {
+            false
         }
     }
 
-    fun inspectTree(context: Context, treeUri: Uri): SafStorageStatus {
+    /**
+     * Read-only inspection for playback and browsing. A mounted volume with a
+     * persisted read grant remains readable even when it is not writable.
+     */
+    fun inspectTreeForRead(context: Context, treeUri: Uri): SafStorageStatus {
         val resolver = context.applicationContext.contentResolver
-        val persisted = resolver.persistedUriPermissions.firstOrNull {
-            it.uri == treeUri
+        val persisted = try {
+            resolver.persistedUriPermissions.firstOrNull { it.uri == treeUri }
+        } catch (_: RuntimeException) {
+            null
         }
         val canReadGrant = persisted?.isReadPermission == true
         val canWriteGrant = persisted?.isWritePermission == true
-        if (!canReadGrant || !canWriteGrant) {
+        if (!canReadGrant) {
             return SafStorageStatus(
-                treeUri,
-                SafStorageState.PERMISSION_MISSING,
-                canReadGrant,
-                canWriteGrant
+                treeUri, SafStorageState.PERMISSION_MISSING, false, canWriteGrant
             )
         }
 
         val tree = try {
             DocumentFile.fromTreeUri(context.applicationContext, treeUri)
-        } catch (_: SecurityException) {
+        } catch (_: RuntimeException) {
             null
         } ?: return SafStorageStatus(
             treeUri, SafStorageState.OFFLINE_OR_UNREADABLE, canReadGrant, canWriteGrant
@@ -87,20 +92,41 @@ object SafStorageAccess {
                     treeUri, SafStorageState.NOT_A_DIRECTORY, canReadGrant, canWriteGrant
                 )
                 !tree.canRead() -> SafStorageStatus(
-                    treeUri, SafStorageState.OFFLINE_OR_UNREADABLE, canReadGrant, canWriteGrant
+                    treeUri, SafStorageState.OFFLINE_OR_UNREADABLE, false, canWriteGrant
                 )
-                !tree.canWrite() -> SafStorageStatus(
-                    treeUri, SafStorageState.READ_ONLY, canReadGrant, false
-                )
-                else -> SafStorageStatus(treeUri, SafStorageState.AVAILABLE, true, true)
+                else -> SafStorageStatus(treeUri, SafStorageState.AVAILABLE, true, canWriteGrant)
             }
-        } catch (_: SecurityException) {
+        } catch (_: RuntimeException) {
             SafStorageStatus(
                 treeUri, SafStorageState.OFFLINE_OR_UNREADABLE, canReadGrant, canWriteGrant
             )
         }
     }
 
+    /** Inspection for import/write operations; requires both grants and a writable tree. */
+    fun inspectTree(context: Context, treeUri: Uri): SafStorageStatus {
+        val readable = inspectTreeForRead(context, treeUri)
+        if (readable.state != SafStorageState.AVAILABLE) return readable
+        if (!readable.canWrite) {
+            return readable.copy(state = SafStorageState.PERMISSION_MISSING, canWrite = false)
+        }
+
+        return try {
+            val tree = DocumentFile.fromTreeUri(context.applicationContext, treeUri)
+                ?: return readable.copy(state = SafStorageState.OFFLINE_OR_UNREADABLE)
+            if (!tree.canWrite()) {
+                readable.copy(state = SafStorageState.READ_ONLY, canWrite = false)
+            } else {
+                readable.copy(state = SafStorageState.AVAILABLE, canRead = true, canWrite = true)
+            }
+        } catch (_: RuntimeException) {
+            readable.copy(state = SafStorageState.OFFLINE_OR_UNREADABLE)
+        }
+    }
+
     fun hasWritableTreeAccess(context: Context, treeUri: Uri): Boolean =
         inspectTree(context, treeUri).isAvailable
+
+    fun hasReadableTreeAccess(context: Context, treeUri: Uri): Boolean =
+        inspectTreeForRead(context, treeUri).isAvailable
 }
