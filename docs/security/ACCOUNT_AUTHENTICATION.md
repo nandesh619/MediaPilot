@@ -1,6 +1,6 @@
 # Persistent accounts and authentication foundation
 
-This change introduces local account persistence and cryptographic primitives. It does not yet switch HTTP authorization from the legacy shared token to user sessions.
+This implementation adds persistent accounts, session authentication, native account management, and catalogue-level NSFW classification. The legacy shared owner token remains as a compatibility path and is treated as a Root-equivalent credential; it must be retired before untrusted multi-user rollout.
 
 ## Account model
 - Stable UUID account IDs and case-insensitive unique usernames.
@@ -18,7 +18,7 @@ This change introduces local account persistence and cryptographic primitives. I
 - Default session lifetime is 30 days; the store caps requested lifetimes at 90 days.
 
 ## Deliberate integration boundary
-The current web service still authorizes requests with X-MediaPilot-Token. This foundation does not create a default Root account, expose account-management routes, or accept session tokens on existing routes. Those steps require explicit first-run local Root enrollment and route-by-route principal enforcement; enabling sessions before that enforcement would create a false sense of multi-user security.
+Protected API routes now accept Authorization: Bearer <token> and resolve the token to an enabled, unexpired account session. The legacy X-MediaPilot-Token remains accepted as a temporary owner credential and resolves to a Root-equivalent principal. This compatibility path bypasses per-user restrictions by design and is not suitable for sharing with Normal or Restricted users. Root-only account administration and NSFW classification endpoints require a real Root bearer session.
 
 ## Next required work
 1. Add a local first-run Root enrollment flow with no default credentials.
@@ -46,3 +46,22 @@ All endpoints are under `/api/v1`.
 Root enrollment is intentionally gated by the existing server token, which is already held by the server owner. The first-Root creation is transactional so two simultaneous enrollment requests cannot create two Root accounts. The account-management API requires a Root session, not the legacy shared token.
 
 Existing catalogue, search, download, and streaming endpoints still use the legacy shared token in this phase. Session support is not yet a complete replacement for that authorization model. Do not expose the server port to the public internet.
+
+## Current route enforcement (incremental)
+
+- Protected routes accept Bearer sessions through the common authorization guard. Existing shared-token clients continue to work as a temporary Root-equivalent owner path.
+- Root-only user administration and classification updates require a Root Bearer session.
+- The library catalogue database is now schema version 2 with an `nsfw_classification` field: `UNKNOWN`, `SAFE`, or `NSFW`. Existing rows migrate to `UNKNOWN`.
+- `UNKNOWN` items are hidden from Restricted users and Normal users without explicit NSFW permission. Root and NSFW-enabled Normal users can see them pending classification.
+- Library list, item detail, and stream endpoints all apply the same catalogue policy. Stream authorization happens before opening the SAF document.
+- Root can classify a catalogue item using `PATCH /api/v1/library/{id}/classification` with JSON `{"classification":"safe"}` or `{"classification":"nsfw"}`.
+- TMDB search forces `include_adult=false` for users without NSFW permission. Direct details lookup checks the TMDB `adult` flag before returning the response.
+- Release search and automatic-download requests explicitly tagged `category:"nsfw"` are denied unless the account has NSFW permission.
+
+## Remaining security gaps
+
+- The legacy shared token is still accepted by protected routes as Root-equivalent. Anyone holding it has Root-level API access. Do not share it with Restricted or Normal users; do not expose port 8787 to the internet.
+- The current browser dashboard still authenticates with the legacy token. It does not yet provide account login/session storage.
+- Request/download ownership and per-user queue visibility are not yet implemented; authenticated users currently share server-level download state.
+- NSFW classification is manual. Unknown items are fail-closed for users without NSFW permission, but Root must classify the catalogue.
+- Device-level and end-to-end authorization tests remain pending.
