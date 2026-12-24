@@ -10,7 +10,7 @@ This implementation adds persistent accounts, session authentication, native acc
 - Unknown role values fail closed when records are read.
 
 ## Credential handling
-- Passwords require at least 12 characters.
+- New passwords require at least 4 characters; existing password hashes remain valid.
 - Passwords use PBKDF2-HMAC-SHA256 with a unique random 128-bit salt, 600,000 iterations, and a 256-bit derived key.
 - Plaintext passwords are never written to the database.
 - Session tokens contain 256 bits of cryptographically secure randomness. Only SHA-256 fingerprints are stored.
@@ -42,6 +42,7 @@ All endpoints are under `/api/v1`.
 | GET | `/admin/users` | Root bearer session | Lists account metadata (never password material) |
 | POST | `/admin/users` | Root bearer session | Creates Normal or Restricted users |
 | PATCH | `/admin/users/{id}/access` | Root bearer session | Enables/disables an account and controls NSFW permission |
+| DELETE | `/admin/users/{id}` | Root bearer session | Permanently deletes a non-Root account, revokes sessions and detaches ownership |
 
 Root enrollment is intentionally gated by the existing server token, which is already held by the server owner. The first-Root creation is transactional so two simultaneous enrollment requests cannot create two Root accounts. The account-management API requires a Root session, not the legacy shared token.
 
@@ -55,7 +56,7 @@ Protected routes accept Bearer sessions, while the legacy token remains a Root-e
 - `UNKNOWN` items are hidden from Restricted users and Normal users without explicit NSFW permission. Root and NSFW-enabled Normal users can see them pending classification.
 - Library list, item detail, and stream endpoints all apply the same catalogue policy. Stream authorization happens before opening the SAF document.
 - Root can classify a catalogue item using `PATCH /api/v1/library/{id}/classification` with JSON `{"classification":"safe"}` or `{"classification":"nsfw"}`.
-- TMDB search forces `include_adult=false` for users without NSFW permission. Direct details lookup checks the TMDB `adult` flag before returning the response.
+- TMDB search forces `include_adult=false` for users without NSFW permission. Root search includes adult results by default; Normal users need the NSFW permission and explicit request. Direct details lookup checks the TMDB `adult` flag before returning the response.
 - Release search and automatic-download requests explicitly tagged `category:"nsfw"` are denied unless the account has NSFW permission.
 
 ## Remaining security gaps
@@ -110,6 +111,7 @@ The public GET /api/v1/auth/status endpoint returns only whether a Root account 
 - The native Accounts screen now creates a server-compatible bearer session after first Root enrollment or account sign-in. It restores the session on screen entry and validates it against the account database; expired, revoked, or disabled-account sessions are discarded.
 - Native bearer tokens are encrypted using AES-GCM with a key held by Android Keystore. Only the IV and ciphertext are stored in app preferences. Sign-out revokes the session before clearing the encrypted token.
 - Native account sign-in supports all account roles. Only Root sees account-management controls; Normal and Restricted accounts do not receive those controls.
+- Root can permanently delete Normal/Restricted accounts. Deletion revokes that account's sessions and removes only its ownership rows; shared torrents, wanted records and downloaded files are preserved for remaining owners. Root accounts and the currently signed-in Root account cannot be deleted through this endpoint.
 - The HTTP login endpoint throttles repeated failures per connecting peer: eight failures within a 15-minute rolling window result in HTTP 429 and a Retry-After header. The limiter is process-local and resets when the service process restarts; a durable distributed limiter remains future hardening before public exposure.
 
 ## Shared-resource deletion concurrency
