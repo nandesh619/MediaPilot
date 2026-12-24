@@ -112,21 +112,32 @@ class MediaPilotAccountStore(context: Context) :
     }
 
     /** The bearer token is returned once; only its SHA-256 fingerprint is persisted. */
+    /** The bearer token is returned once; only its SHA-256 fingerprint is persisted. */
+    @Synchronized
     fun createSession(accountId: String, lifetimeMillis: Long = DEFAULT_SESSION_LIFETIME): Pair<MediaPilotSession, String> {
         require(lifetimeMillis in 60_000L..MAX_SESSION_LIFETIME) { "Invalid session lifetime." }
-        val account = getAccount(accountId) ?: throw IllegalArgumentException("Account does not exist.")
-        require(account.enabled) { "Disabled accounts cannot create sessions." }
-        val token = MediaPilotCredentialSecurity.newSessionToken()
-        val now = System.currentTimeMillis()
-        val id = UUID.randomUUID().toString()
-        val expires = now + lifetimeMillis
-        val values = ContentValues().apply {
-            put("id", id); put("account_id", accountId)
-            put("token_hash", MediaPilotCredentialSecurity.fingerprintSessionToken(token))
-            put("created_at", now); put("expires_at", expires); putNull("revoked_at")
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            // Read enabled state inside the same write transaction as session creation.
+            // This serializes against disable/revoke so a race cannot resurrect a session.
+            val account = getAccount(accountId) ?: throw IllegalArgumentException("Account does not exist.")
+            require(account.enabled) { "Disabled accounts cannot create sessions." }
+            val token = MediaPilotCredentialSecurity.newSessionToken()
+            val now = System.currentTimeMillis()
+            val id = UUID.randomUUID().toString()
+            val expires = now + lifetimeMillis
+            val values = ContentValues().apply {
+                put("id", id); put("account_id", accountId)
+                put("token_hash", MediaPilotCredentialSecurity.fingerprintSessionToken(token))
+                put("created_at", now); put("expires_at", expires); putNull("revoked_at")
+            }
+            db.insertOrThrow("sessions", null, values)
+            db.setTransactionSuccessful()
+            return MediaPilotSession(id, account, now, expires) to token
+        } finally {
+            db.endTransaction()
         }
-        writableDatabase.insertOrThrow("sessions", null, values)
-        return MediaPilotSession(id, account, now, expires) to token
     }
 
     fun resolveSession(token: String, now: Long = System.currentTimeMillis()): MediaPilotSession? {
