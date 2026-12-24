@@ -47,8 +47,10 @@ class TorrentQueueStore(private val file: File) {
     }
 
     fun upsert(entry: TorrentQueueEntry) = synchronized(lock) {
-        val entries = load().associateBy { it.id }.toMutableMap()
-        entries[entry.id] = entry
+        // Info-hash identity is case-insensitive. Collapse legacy mixed-case
+        // records before writing so one torrent can never occupy two queue rows.
+        val entries = load().associateBy { it.id.lowercase() }.toMutableMap()
+        entries[entry.id.lowercase()] = entry
         write(entries.values.sortedBy { it.addedAtEpochMillis })
     }
 
