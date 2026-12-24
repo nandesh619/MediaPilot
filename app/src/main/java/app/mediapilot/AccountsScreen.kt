@@ -51,6 +51,7 @@ internal fun AccountsScreen(modifier: Modifier = Modifier) {
     var username by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var keepSignedIn by remember { mutableStateOf(true) }
     var newUsername by remember { mutableStateOf("") }
     var newDisplayName by remember { mutableStateOf("") }
     var newPassword by remember { mutableStateOf("") }
@@ -74,7 +75,7 @@ internal fun AccountsScreen(modifier: Modifier = Modifier) {
     androidx.compose.runtime.LaunchedEffect(Unit) {
         try {
             refresh(context)
-            val token = withContext(Dispatchers.IO) { sessionStore.read() }
+            val token = if (keepSignedIn) withContext(Dispatchers.IO) { sessionStore.read() } else null
             if (token != null) {
                 val restored = withContext(Dispatchers.IO) {
                     val store = MediaPilotAccountStore(context)
@@ -111,6 +112,14 @@ internal fun AccountsScreen(modifier: Modifier = Modifier) {
                 OutlinedTextField(username, { username = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Root username") })
                 OutlinedTextField(displayName, { displayName = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Display name") })
                 OutlinedTextField(password, { password = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Password (4+ characters)") }, visualTransformation = PasswordVisualTransformation())
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Switch(checked = keepSignedIn, onCheckedChange = { keepSignedIn = it })
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Keep me signed in on this device")
+                        Text("Stay signed in until you sign out. Turn off on shared devices.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
                 Button(
                     enabled = !busy && username.isNotBlank() && displayName.isNotBlank() && password.length >= 4,
                     modifier = Modifier.fillMaxWidth(),
@@ -124,8 +133,12 @@ internal fun AccountsScreen(modifier: Modifier = Modifier) {
                                     val store = MediaPilotAccountStore(context)
                                     try {
                                         val account = store.enrollInitialRoot(username, displayName, secret)
-                                        val (_, token) = store.createSession(account.id)
-                                        sessionStore.save(token)
+                                        if (keepSignedIn) {
+                                            if (keepSignedIn) {
+                                                val (_, token) = store.createSession(account.id)
+                                                sessionStore.save(token)
+                                            } else sessionStore.clear()
+                                        } else sessionStore.clear()
                                         account
                                     } finally { store.close(); secret.fill('\u0000') }
                                 }
@@ -143,6 +156,14 @@ internal fun AccountsScreen(modifier: Modifier = Modifier) {
                 Text("Root sign-in", style = MaterialTheme.typography.titleLarge)
                 OutlinedTextField(username, { username = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Username") })
                 OutlinedTextField(password, { password = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation())
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Switch(checked = keepSignedIn, onCheckedChange = { keepSignedIn = it })
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Keep me signed in on this device")
+                        Text("Stay signed in until you sign out. Turn off on shared devices.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
                 Button(
                     enabled = !busy && username.isNotBlank() && password.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth(),
