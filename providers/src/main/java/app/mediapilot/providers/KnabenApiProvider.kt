@@ -17,6 +17,7 @@ import java.net.URL
 class KnabenApiProvider(
     private val apiUrl: String = "https://api.knaben.org/v1",
     private val connectTimeoutMillis: Int = 7_000,
+    private val httpClient: NativeIndexerHttpClient = NativeIndexerHttpClient(connectTimeoutMillis = connectTimeoutMillis),
 ) : TorrentProvider {
     override val id = "knaben"
     override val displayName = "Knaben"
@@ -37,7 +38,7 @@ class KnabenApiProvider(
                 .put("categories", JSONArray().put(
                     if (query.mediaType == MediaType.MOVIE) 3_000_000 else 2_000_000
                 ))
-            parse(post(body.toString()))
+            parse(httpClient.postJsonBody(apiUrl, body.toString()))
         }
 
     internal fun buildQuery(query: MediaQuery): String = buildString {
@@ -90,24 +91,4 @@ class KnabenApiProvider(
     private fun extractHash(magnet: String): String? =
         Regex("(?i)urn:btih:([a-f0-9]{40})").find(magnet)?.groupValues?.getOrNull(1)
 
-    private fun post(payload: String): String {
-        val connection = URL(apiUrl).openConnection() as HttpURLConnection
-        try {
-            connection.requestMethod = "POST"
-            connection.connectTimeout = connectTimeoutMillis
-            connection.readTimeout = connectTimeoutMillis
-            connection.doOutput = true
-            connection.setRequestProperty("User-Agent", "MediaPilot/0.5")
-            connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            check(code in 200..299) { "Knaben API returned HTTP $code" }
-            return response
-        } finally {
-            connection.disconnect()
-        }
-    }
 }
