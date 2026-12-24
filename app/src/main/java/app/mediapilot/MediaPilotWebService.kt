@@ -50,7 +50,7 @@ class MediaPilotWebService : Service() {
         if (server == null) {
             server = embeddedServer(CIO, host = "0.0.0.0", port = PORT) {
                 routing {
-                    get("/") { call.respondText(WEB_PAGE, ContentType.Text.Html) }
+                    get("/") { call.respondText(assets.open("mediapilot-web.html").bufferedReader().use { it.readText() }, ContentType.Text.Html) }
                     get("/api/status") {
                         if (!authorized(call.request.headers["X-MediaPilot-Token"])) {
                             call.respond(HttpStatusCode.Unauthorized, "Unauthorized")
