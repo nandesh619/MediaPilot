@@ -30,6 +30,10 @@ class MediaByteRangeParserTest {
             MediaRangeResult.Partial(MediaByteRange(90L, 99L)),
             MediaByteRangeParser.parse("bytes=90-999", 100L)
         )
+        assertEquals(
+            MediaRangeResult.Partial(MediaByteRange(0L, 99L)),
+            MediaByteRangeParser.parse("bytes=-1000", 100L)
+        )
     }
 
     @Test fun supportsOffsetsBeyondTwoGiB() {
@@ -61,6 +65,26 @@ class MediaByteRangeParserTest {
         assertEquals(
             MediaStreamResponsePlan(416, 0L, "bytes */100", null),
             MediaByteRangeParser.responsePlan("bytes=100-", 100L)
+        )
+    }
+
+    @Test fun treatsZeroLengthRepresentationAsUnsatisfiableForByteRanges() {
+        assertEquals(MediaRangeResult.FullResponse, MediaByteRangeParser.parse(null, 0L))
+        assertEquals(MediaRangeResult.Unsatisfiable, MediaByteRangeParser.parse("bytes=0-", 0L))
+        assertEquals(
+            MediaStreamResponsePlan(416, 0L, "bytes */0", null),
+            MediaByteRangeParser.responsePlan("bytes=0-", 0L)
+        )
+    }
+
+    @Test fun acceptsCaseInsensitiveBytesUnitAndClampsOpenEndedSuffix() {
+        assertEquals(
+            MediaRangeResult.Partial(MediaByteRange(10L, 19L)),
+            MediaByteRangeParser.parse("BYTES=10-19", 20L)
+        )
+        assertEquals(
+            MediaRangeResult.Partial(MediaByteRange(0L, 19L)),
+            MediaByteRangeParser.parse("bytes=-999", 20L)
         )
     }
 
