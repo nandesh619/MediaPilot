@@ -178,7 +178,7 @@ internal fun AccountsScreen(modifier: Modifier = Modifier) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Signed in: ${currentAccount?.displayName}", fontWeight = FontWeight.SemiBold)
-                    Text("Root administrator", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    Text(currentAccount?.role?.name?.replace('_', ' ') ?: "Signed in", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
                 TextButton(onClick = {
                     busy = true
