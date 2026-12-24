@@ -39,6 +39,31 @@ class MediaByteRangeParserTest {
         assertEquals(start, (result as MediaRangeResult.Partial).range.start)
     }
 
+    @Test fun buildsFullResponsePlanWithoutRange() {
+        assertEquals(
+            MediaStreamResponsePlan(200, 100L, null, null),
+            MediaByteRangeParser.responsePlan(null, 100L)
+        )
+    }
+
+    @Test fun buildsPartialResponsePlanWithExactHeaders() {
+        assertEquals(
+            MediaStreamResponsePlan(206, 10L, "bytes 10-19/100", MediaByteRange(10L, 19L)),
+            MediaByteRangeParser.responsePlan("bytes=10-19", 100L)
+        )
+        assertEquals(
+            MediaStreamResponsePlan(206, 10L, "bytes 90-99/100", MediaByteRange(90L, 99L)),
+            MediaByteRangeParser.responsePlan("bytes=-10", 100L)
+        )
+    }
+
+    @Test fun buildsUnsatisfiableResponsePlan() {
+        assertEquals(
+            MediaStreamResponsePlan(416, 0L, "bytes */100", null),
+            MediaByteRangeParser.responsePlan("bytes=100-", 100L)
+        )
+    }
+
     @Test fun rejectsInvalidAndMultipleRangesAsUnsatisfiable() {
         listOf("bytes=", "bytes=-0", "bytes=100-", "bytes=20-10", "bytes=0-1,4-5")
             .forEach { header ->
