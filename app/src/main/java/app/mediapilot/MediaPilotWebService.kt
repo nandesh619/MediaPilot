@@ -661,7 +661,7 @@ class MediaPilotWebService : Service() {
         return IndexerCatalog.builtIn().providers()
             .filter { provider ->
                 val descriptor = IndexerCatalog.builtIn().descriptors().firstOrNull { it.id == provider.id }
-                prefs.getBoolean("enabled_" + provider.id, descriptor?.isFree == true && descriptor.requiresAuthentication.not())
+                prefs.getBoolean("enabled_" + provider.id, descriptor?.let { it.isFree && !it.requiresAuthentication } ?: false)
             }
             .map { it.id }.toSet()
     }
