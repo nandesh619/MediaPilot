@@ -34,6 +34,12 @@ enum class TorrentState {
     FINISHED
 }
 
+data class CompletedTorrentDownload(
+    val id: String,
+    val name: String,
+    val directory: File
+)
+
 data class TorrentSnapshot(
     val id: String,
     val name: String,
@@ -393,6 +399,47 @@ class MediaPilotTorrentEngine(
             handle.forceReannounce()
             handle.forceDHTAnnounce()
             progressMarks[id] = ProgressMark(status.totalDone(), System.currentTimeMillis())
+        }
+    }
+
+    /**
+     * Returns the isolated on-disk directory for a completed torrent. This does
+     * not pause, remove, or mutate the torrent; callers must enqueue durable
+     * imports before releasing its handle.
+     */
+    suspend fun completedDownload(id: String): CompletedTorrentDownload? = withContext(Dispatchers.IO) {
+        sessionMutex.withLock {
+            check(started) { "Torrent engine is not started" }
+            val handle = findHandleLocked(id) ?: return@withLock null
+            val status = handle.status(TorrentHandle.QUERY_NAME)
+            if (!status.isFinished() || !status.hasMetadata()) return@withLock null
+            val entry = queueStore.load().firstOrNull { it.id.equals(id, true) }
+                ?: return@withLock null
+            CompletedTorrentDownload(
+                id = id,
+                name = status.name().takeIf { it.isNotBlank() } ?: id,
+                directory = File(entry.saveDirectory)
+            )
+        }
+    }
+
+    /**
+     * Stops seeding and releases a completed torrent handle without deleting its
+     * payload. Call only after all files have durable import-journal entries.
+     */
+    suspend fun releaseCompletedDownload(id: String): Boolean = withContext(Dispatchers.IO) {
+        sessionMutex.withLock {
+            val handle = findHandleLocked(id) ?: return@withLock false
+            check(handle.status(TorrentHandle.QUERY_NAME).isFinished()) {
+                "Cannot release an incomplete torrent."
+            }
+            handle.pause()
+            session.remove(handle)
+            queueStore.remove(id)
+            resumeStore.delete(id)
+            restoreFailures.remove(id)
+            progressMarks.remove(id)
+            true
         }
     }
 
