@@ -60,7 +60,13 @@ internal fun canonicalTorrentQueueEntries(
     val unique = LinkedHashMap<String, TorrentQueueEntry>()
     entries.forEach { entry ->
         val id = canonicalId(entry.magnetUri)
-        unique.putIfAbsent(id, entry.copy(id = id))
+        val normalized = entry.copy(id = id)
+        val current = unique[id]
+        // Prefer the already-canonical row so migration never overwrites its
+        // directory or pause state with an older legacy duplicate.
+        if (current == null || entry.id.equals(id, ignoreCase = true)) {
+            unique[id] = normalized
+        }
     }
     return unique.values.toList()
 }
