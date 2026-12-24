@@ -68,7 +68,7 @@ class MediaPilotWebService : Service() {
                     get("/") { call.respondText(assets.open("mediapilot-web.html").bufferedReader().use { it.readText() }, ContentType.Text.Html) }
 
                     get("/api/v1/auth/status") {
-                        if (!requireAuthorization(call)) return@get
+                        // Public setup probe reveals only whether first Root enrollment has happened.
                         val store = MediaPilotAccountStore(this@MediaPilotWebService)
                         try {
                             call.respondText(
