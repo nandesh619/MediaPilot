@@ -663,6 +663,107 @@ class MediaPilotWebService : Service() {
                             catalog.close()
                         }
                     }
+                    /**
+                     * Streams a catalogued SAF document. A single HTTP Range header
+                     * allows seeking without loading the whole media file into memory.
+                     * The document URI is resolved from the catalog, never from input.
+                     */
+                    get("/api/v1/library/{id}/stream") {
+                        if (!requireAuthorization(call)) return@get
+                        val id = call.parameters["id"].orEmpty()
+                        if (id.isBlank()) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_LIBRARY_ID", "A library item id is required")
+                            return@get
+                        }
+                        val catalog = LibraryCatalogStore(this@MediaPilotWebService)
+                        try {
+                            val item = catalog.get(id)
+                            if (item == null) {
+                                respondApiError(call, HttpStatusCode.NotFound, "LIBRARY_ITEM_NOT_FOUND", "Library item does not exist")
+                                return@get
+                            }
+                            if (item.availability != app.mediapilot.library.CatalogAvailability.AVAILABLE) {
+                                respondApiError(call, HttpStatusCode.ServiceUnavailable, "MEDIA_UNAVAILABLE", "The media storage is not currently available")
+                                return@get
+                            }
+                            val uri = try { Uri.parse(item.documentUri) } catch (_: Exception) { null }
+                            if (uri == null || uri.scheme != "content") {
+                                respondApiError(call, HttpStatusCode.Conflict, "INVALID_MEDIA_DOCUMENT", "The catalogued media document cannot be opened")
+                                return@get
+                            }
+                            val descriptor = try { contentResolver.openFileDescriptor(uri, "r") } catch (_: Exception) { null }
+                            if (descriptor == null) {
+                                catalog.updateAvailability(id, app.mediapilot.library.CatalogAvailability.STORAGE_OFFLINE)
+                                respondApiError(call, HttpStatusCode.ServiceUnavailable, "MEDIA_STORAGE_OFFLINE", "Reconnect the media storage and refresh the library")
+                                return@get
+                            }
+                            descriptor.use { pfd ->
+                                val length = pfd.statSize
+                                if (length < 0L) {
+                                    respondApiError(call, HttpStatusCode.Conflict, "MEDIA_LENGTH_UNKNOWN", "The storage provider does not expose a seekable file length")
+                                    return@get
+                                }
+                                val range = app.mediapilot.server.MediaByteRangeParser.parse(
+                                    call.request.headers[HttpHeaders.Range], length
+                                )
+                                call.response.headers.append(HttpHeaders.AcceptRanges, "bytes")
+                                call.response.headers.append(HttpHeaders.CacheControl, "private, no-store")
+                                val mime = contentResolver.getType(uri)?.let { runCatching { ContentType.parse(it) }.getOrNull() }
+                                    ?: ContentType.Application.OctetStream
+                                when (range) {
+                                    app.mediapilot.server.MediaRangeResult.Unsatisfiable -> {
+                                        call.response.headers.append(HttpHeaders.ContentRange, "bytes */$length")
+                                        call.respond(HttpStatusCode.RangeNotSatisfiable)
+                                    }
+                                    app.mediapilot.server.MediaRangeResult.FullResponse -> {
+                                        call.response.headers.append(HttpHeaders.ContentLength, length.toString())
+                                        call.respondOutputStream(mime, HttpStatusCode.OK) {
+                                            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                java.io.FileInputStream(pfd.fileDescriptor).use { input ->
+                                                    input.channel.position(0L)
+                                                    val buffer = ByteArray(64 * 1024)
+                                                    var remaining = length
+                                                    while (remaining > 0L) {
+                                                        val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                                                        if (read < 0) break
+                                                        write(buffer, 0, read)
+                                                        remaining -= read
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    is app.mediapilot.server.MediaRangeResult.Partial -> {
+                                        val selected = range.range
+                                        call.response.headers.append(
+                                            HttpHeaders.ContentRange,
+                                            "bytes \${selected.start}-\${selected.endInclusive}/$length"
+                                        )
+                                        call.response.headers.append(HttpHeaders.ContentLength, selected.length.toString())
+                                        call.respondOutputStream(mime, HttpStatusCode.PartialContent) {
+                                            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                java.io.FileInputStream(pfd.fileDescriptor).use { input ->
+                                                    input.channel.position(selected.start)
+                                                    val buffer = ByteArray(64 * 1024)
+                                                    var remaining = selected.length
+                                                    while (remaining > 0L) {
+                                                        val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                                                        if (read < 0) break
+                                                        write(buffer, 0, read)
+                                                        remaining -= read
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (error: Exception) {
+                            respondApiError(call, HttpStatusCode.InternalServerError, "MEDIA_STREAM_FAILED", error.message ?: "Could not stream media")
+                        } finally {
+                            catalog.close()
+                        }
+                    }
                     get("/api/v1/diagnostics") {
                         if (!requireAuthorization(call)) return@get
                         val rows = JSONArray()
