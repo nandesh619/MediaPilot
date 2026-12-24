@@ -1,9 +1,6 @@
 package app.mediapilot
 
 import android.content.Context
-import androidx.work.Configuration
-import androidx.work.WorkManager
-import androidx.test.core.app.ApplicationProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -19,7 +16,7 @@ class MonitorRecordStoreRecoveryTest {
     private lateinit var context: Context
 
     @Before fun setUp() {
-        context = ApplicationProvider.getApplicationContext()
+        context = org.robolectric.RuntimeEnvironment.getApplication()
         val prefs = context.getSharedPreferences(MonitoringWorker.PREFS, Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
     }
