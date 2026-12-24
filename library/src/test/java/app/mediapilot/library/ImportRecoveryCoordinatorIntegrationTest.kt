@@ -2,7 +2,6 @@ package app.mediapilot.library
 
 import android.net.Uri
 import android.content.Context
-import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -14,7 +13,7 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 class ImportRecoveryCoordinatorIntegrationTest {
-    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private val context: Context get() = org.robolectric.RuntimeEnvironment.getApplication()
 
     @Test
     fun queuedImportWaitsForStorageThenCompletesAfterReconnect() = runBlocking {
