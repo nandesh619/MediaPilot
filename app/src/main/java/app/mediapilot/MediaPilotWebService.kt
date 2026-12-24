@@ -336,6 +336,18 @@ class MediaPilotWebService : Service() {
                             respondApiError(call, HttpStatusCode.Forbidden, "NSFW_ACCESS_DENIED", "This account is not permitted to search NSFW releases")
                             return@get
                         }
+                        if (principal.role != MediaPilotRole.ROOT) {
+                            val tmdbId = call.request.queryParameters["tmdb_id"]?.toIntOrNull() ?: 0
+                            val adult = lookupTmdbAdultFlag(type, tmdbId)
+                            if (adult == null) {
+                                respondApiError(call, HttpStatusCode.BadRequest, "TMDB_VERIFICATION_REQUIRED", "A valid TMDB id is required and its adult status must be verifiable before release search")
+                                return@get
+                            }
+                            if (adult && !MediaPilotCatalogAccessPolicy.canAccess(principal, NsfwClassification.NSFW)) {
+                                respondApiError(call, HttpStatusCode.Forbidden, "NSFW_ACCESS_DENIED", "This account is not permitted to search releases for this title")
+                                return@get
+                            }
+                        }
                         val category = IndexerCategory.fromApi(rawCategory)
                         if (title.isBlank() || type !in listOf("movie", "tv") || category == null ||
                             resolution !in listOf("2160p", "1080p", "720p", "576p", "480p") ||
