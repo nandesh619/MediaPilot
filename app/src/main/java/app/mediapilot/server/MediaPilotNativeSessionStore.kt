@@ -29,8 +29,13 @@ class MediaPilotNativeSessionStore(context: Context) {
     }
 
     fun read(): String? {
-        val iv = preferences.getString(KEY_IV, null) ?: return null
-        val ciphertext = preferences.getString(KEY_TOKEN, null) ?: return null
+        val iv = preferences.getString(KEY_IV, null)
+        val ciphertext = preferences.getString(KEY_TOKEN, null)
+        if (iv == null && ciphertext == null) return null
+        if (iv.isNullOrBlank() || ciphertext.isNullOrBlank()) {
+            clear()
+            return null
+        }
         return try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(
