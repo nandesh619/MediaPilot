@@ -3,51 +3,42 @@ package app.mediapilot.indexer
 import app.mediapilot.providers.*
 
 /**
- * Single in-app indexer registry. Existing adapters remain in :providers while
- * migration proceeds incrementally, preserving the current search implementation.
+ * One shared in-app indexer registry. Every enabled public provider belongs to
+ * the same pool; media compatibility is handled by each provider adapter.
  */
 class IndexerCatalog(
     private val entries: List<IndexerDescriptor>,
     private val implementations: Map<String, TorrentProvider>,
 ) {
+    /** The optional argument is retained for source compatibility; it never partitions providers. */
     fun descriptors(category: IndexerCategory? = null): List<IndexerDescriptor> =
-        entries.filter { category == null || it.category == category }
+        entries.distinctBy { it.id }
 
-    fun providersFor(category: IndexerCategory): List<TorrentProvider> =
-        entries.asSequence()
-            .filter { it.category == category && it.isFree && !it.requiresAuthentication }
-            .mapNotNull { implementations[it.id] }
-            .distinctBy { it.id }
-            .toList()
+    /** Returns the same unified provider pool for every legacy category argument. */
+    fun providersFor(category: IndexerCategory): List<TorrentProvider> = providers()
+
+    fun providers(): List<TorrentProvider> = entries.asSequence()
+        .filter { it.isFree && !it.requiresAuthentication }
+        .mapNotNull { implementations[it.id] }
+        .distinctBy { it.id }
+        .toList()
 
     companion object {
         fun builtIn(): IndexerCatalog {
             val generalProviders = listOf(YtsApiProvider(), KnabenApiProvider(), PirateBayApiProvider()) +
                 PublicHtmlProviders.providers()
             val adultProviders = listOf(FreeJavTorrentProvider())
-            val generalDescriptors = generalProviders.flatMap { provider ->
-                provider.supportedMedia.map { media ->
-                    IndexerDescriptor(
-                        id = provider.id,
-                        displayName = provider.displayName,
-                        category = if (media == MediaType.MOVIE) IndexerCategory.MOVIES else IndexerCategory.TV_SHOWS,
-                        mediaType = media,
-                    )
-                }
-            }
-            val adultDescriptors = adultProviders.map { provider ->
+            val allProviders = (generalProviders + adultProviders).distinctBy { it.id }
+            val descriptors = allProviders.map { provider ->
                 IndexerDescriptor(
                     id = provider.id,
                     displayName = provider.displayName,
-                    category = IndexerCategory.NSFW,
-                    mediaType = MediaType.MOVIE,
+                    category = IndexerCategory.ALL,
+                    // Retained as descriptive metadata only; search uses the provider's declared support.
+                    mediaType = provider.supportedMedia.first(),
                 )
             }
-            val allProviders = generalProviders + adultProviders
-            return IndexerCatalog(
-                (generalDescriptors + adultDescriptors).distinctBy { "${it.id}:${it.category}" },
-                allProviders.associateBy { it.id },
-            )
+            return IndexerCatalog(descriptors, allProviders.associateBy { it.id })
         }
     }
 }
