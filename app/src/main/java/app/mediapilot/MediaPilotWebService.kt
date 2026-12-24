@@ -36,6 +36,8 @@ import app.mediapilot.server.MediaPilotAccessPolicy
 import app.mediapilot.server.MediaPilotCatalogAccessPolicy
 import app.mediapilot.server.MediaPilotResourceOwnershipStore
 import app.mediapilot.server.MediaPilotLoginRateLimiter
+import app.mediapilot.server.MediaPilotPlaybackStateStore
+import app.mediapilot.server.MediaPilotPlaybackStatus
 import app.mediapilot.server.CpuCounters
 import app.mediapilot.server.CpuUsageCalculator
 import app.mediapilot.server.OwnedResourceType
@@ -339,6 +341,125 @@ class MediaPilotWebService : Service() {
                                 JSONObject().put("service", "MediaPilot Web").put("status", "running").toString(),
                                 ContentType.Application.Json
                             )
+                        }
+                    }
+                    get("/api/v1/search") {
+                        if (!requireAuthorization(call)) return@get
+                        val query = call.request.queryParameters["q"].orEmpty().trim()
+                        val type = call.request.queryParameters["type"].orEmpty()
+                        if (query.isBlank() || query.length > 200 || type !in listOf("movie", "tv")) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_SEARCH_QUERY", "Provide q (1–200 characters) and type=movie or tv")
+                            return@get
+                        }
+                        val principal = resolvePrincipal(call) ?: return@get
+                        val adultAllowed = MediaPilotAccessPolicy.canAccessMedia(principal, isNsfw = true)
+                        val includeAdult = adultAllowed &&
+                            (principal.role == MediaPilotRole.ROOT || call.request.queryParameters["include_adult"] == "true")
+                        proxyTmdb(call, "/search/$type", mapOf(
+                            "query" to query,
+                            "include_adult" to includeAdult.toString()
+                        ))
+                    }
+                    get("/api/v1/metadata/{type}/{id}") {
+                        if (!requireAuthorization(call)) return@get
+                        val type = call.parameters["type"].orEmpty()
+                        val id = call.parameters["id"]?.toIntOrNull()
+                        if (type !in listOf("movie", "tv") || id == null || id <= 0) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_METADATA_ID", "Provide type=movie or tv and a positive numeric id")
+                            return@get
+                        }
+                        proxyTmdb(
+                            call,
+                            "/$type/$id",
+                            mapOf("append_to_response" to "credits,videos,watch/providers"),
+                            enforceAdultAccess = true
+                        )
+                    }
+                    get("/api/v1/playback/{id}") {
+                        val principal = resolvePrincipal(call)
+                        if (principal == null) {
+                            respondApiError(call, HttpStatusCode.Unauthorized, "UNAUTHORIZED", "A valid Bearer session or legacy owner token is required")
+                            return@get
+                        }
+                        val id = call.parameters["id"].orEmpty()
+                        if (id.isBlank()) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_MEDIA_ID", "A library media id is required")
+                            return@get
+                        }
+                        val catalog = LibraryCatalogStore(this@MediaPilotWebService)
+                        try {
+                            val item = catalog.get(id)
+                            if (item == null || !MediaPilotCatalogAccessPolicy.canAccess(principal, item.nsfwClassification)) {
+                                respondApiError(call, HttpStatusCode.NotFound, "MEDIA_NOT_FOUND", "Media item does not exist")
+                                return@get
+                            }
+                            val state = MediaPilotPlaybackStateStore(this@MediaPilotWebService).get(principal.accountId, id)
+                            val response = JSONObject().put("api_version", "v1").put("media_id", id)
+                            if (state == null) {
+                                response.put("state", JSONObject.NULL)
+                            } else {
+                                response.put("state", JSONObject()
+                                    .put("status", state.status.name.lowercase())
+                                    .put("position_ms", state.positionMs)
+                                    .put("duration_ms", state.durationMs)
+                                    .put("updated_at", state.updatedAt))
+                            }
+                            call.respondText(response.toString(), ContentType.Application.Json)
+                        } finally {
+                            catalog.close()
+                        }
+                    }
+                    put("/api/v1/playback/{id}") {
+                        val principal = resolvePrincipal(call)
+                        if (principal == null) {
+                            respondApiError(call, HttpStatusCode.Unauthorized, "UNAUTHORIZED", "A valid Bearer session or legacy owner token is required")
+                            return@put
+                        }
+                        val id = call.parameters["id"].orEmpty()
+                        val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
+                        if (id.isBlank() || body == null ||
+                            body.opt("status") !is String ||
+                            body.opt("position_ms") !is Number ||
+                            body.opt("duration_ms") !is Number
+                        ) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_PLAYBACK_STATE", "Provide status, position_ms and duration_ms")
+                            return@put
+                        }
+                        val status = when (body.optString("status").lowercase()) {
+                            "playing" -> MediaPilotPlaybackStatus.PLAYING
+                            "paused" -> MediaPilotPlaybackStatus.PAUSED
+                            "stopped" -> MediaPilotPlaybackStatus.STOPPED
+                            else -> null
+                        }
+                        val position = body.opt("position_ms").let { (it as Number).toLong() }
+                        val duration = body.opt("duration_ms").let { (it as Number).toLong() }
+                        if (status == null || position < 0L || duration < 0L || position > duration) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_PLAYBACK_STATE", "status must be playing, paused or stopped and position_ms must be within duration_ms")
+                            return@put
+                        }
+                        val catalog = LibraryCatalogStore(this@MediaPilotWebService)
+                        try {
+                            val item = catalog.get(id)
+                            if (item == null || !MediaPilotCatalogAccessPolicy.canAccess(principal, item.nsfwClassification)) {
+                                respondApiError(call, HttpStatusCode.NotFound, "MEDIA_NOT_FOUND", "Media item does not exist")
+                                return@put
+                            }
+                            val saved = try {
+                                MediaPilotPlaybackStateStore(this@MediaPilotWebService)
+                                    .put(principal.accountId, id, status, position, duration)
+                            } catch (error: IllegalArgumentException) {
+                                respondApiError(call, HttpStatusCode.BadRequest, "INVALID_PLAYBACK_STATE", error.message ?: "Invalid playback state")
+                                return@put
+                            }
+                            call.respondText(
+                                JSONObject().put("api_version", "v1").put("media_id", id)
+                                    .put("state", JSONObject().put("status", saved.status.name.lowercase())
+                                        .put("position_ms", saved.positionMs).put("duration_ms", saved.durationMs)
+                                        .put("updated_at", saved.updatedAt)).toString(),
+                                ContentType.Application.Json
+                            )
+                        } finally {
+                            catalog.close()
                         }
                     }
                     get("/api/search") {
