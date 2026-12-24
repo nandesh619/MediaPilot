@@ -74,7 +74,7 @@ import app.mediapilot.tmdb.TmdbTitle
 import app.mediapilot.torrent.MediaPilotTorrentEngine
 import kotlinx.coroutines.launch
 
-private enum class MediaType { MOVIE, TV }
+private enum class MediaType { MOVIE, TV, NSFW }
 
 private val MediaPilotFont = FontFamily(Font(app.mediapilot.R.font.instrument_sans))
 private val MediaPilotTypography = Typography().run {
@@ -302,7 +302,8 @@ private fun MediaPilotApp(
                                 results = tmdbClient.search(
                                     apiKey,
                                     query,
-                                    if (mediaType == MediaType.MOVIE) TmdbMediaType.MOVIE else TmdbMediaType.TV
+                                    if (mediaType == MediaType.TV) TmdbMediaType.TV else TmdbMediaType.MOVIE,
+                                    includeAdult = mediaType == MediaType.NSFW
                                 )
                             } catch (exception: Exception) {
                                 error = exception.message ?: "TMDB search failed. Check your connection and API key."
@@ -706,6 +707,11 @@ private fun DiscoverScreen(
                     selected = mediaType == MediaType.TV,
                     onClick = { onMediaTypeChange(MediaType.TV) },
                     label = { Text("TV shows") }
+                )
+                FilterChip(
+                    selected = mediaType == MediaType.NSFW,
+                    onClick = { onMediaTypeChange(MediaType.NSFW) },
+                    label = { Text("NSFW") }
                 )
             }
             Button(
