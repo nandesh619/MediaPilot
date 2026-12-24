@@ -55,6 +55,14 @@ data class TorrentSnapshot(
     val error: String? = null
 )
 
+internal fun resumeSnapshotMatchesTorrent(
+    resumeInfoValid: Boolean,
+    resumeInfoHash: String?,
+    canonicalTorrentId: String
+): Boolean = resumeInfoValid &&
+    !resumeInfoHash.isNullOrBlank() &&
+    resumeInfoHash.equals(canonicalTorrentId, ignoreCase = true)
+
 class MediaPilotTorrentEngine(
     private val session: SessionManager = SessionManager(),
     private val queueStore: TorrentQueueStore,
@@ -183,9 +191,11 @@ class MediaPilotTorrentEngine(
                                     }.getOrNull()
                             }
                             val resumeInfo = resumeParams?.torrentInfo()
-                            val resumeMatchesTorrent = resumeInfo != null &&
-                                resumeInfo.isValid &&
-                                resumeInfo.infoHash().toHex().equals(canonicalId, ignoreCase = true)
+                            val resumeMatchesTorrent = resumeSnapshotMatchesTorrent(
+                                resumeInfoValid = resumeInfo?.isValid == true,
+                                resumeInfoHash = resumeInfo?.takeIf { it.isValid }?.infoHash()?.toHex(),
+                                canonicalTorrentId = canonicalId
+                            )
                             if (resumeMatchesTorrent && resumeFile.isFile) {
                                 session.download(
                                     resumeInfo!!,
