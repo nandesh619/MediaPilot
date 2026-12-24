@@ -89,13 +89,14 @@ class SafMediaFileMover(private val context: Context) : ImportFileMover {
             }
             // Reuse a complete interrupted copy; remove a partial temp and recopy from source.
             if (temp != null) {
-                val complete = temp.isFile && runCatching {
-                    MessageDigest.isEqual(sourceDigest, digestUri(temp!!.uri))
+                val existingTemp = temp!!
+                val complete = existingTemp.isFile && runCatching {
+                    MessageDigest.isEqual(sourceDigest, digestUri(existingTemp.uri))
                 }.getOrDefault(false)
                 if (!complete) {
-                    val removed = runCatching { temp.delete() }.getOrDefault(false)
+                    val removed = runCatching { existingTemp.delete() }.getOrDefault(false)
                     if (!removed) return@withContext SafMoveResult(
-                        SafMoveStatus.FINALIZE_FAILED, temp.uri, "Incomplete temporary copy could not be removed; source was retained."
+                        SafMoveStatus.FINALIZE_FAILED, existingTemp.uri, "Incomplete temporary copy could not be removed; source was retained."
                     )
                     temp = null
                 }
