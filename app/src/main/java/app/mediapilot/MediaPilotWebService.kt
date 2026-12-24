@@ -807,7 +807,9 @@ class MediaPilotWebService : Service() {
                         val cpu = readCpuUsagePercent()
                         val storageStat = StatFs(filesDir.absolutePath)
                         val volumes = JSONArray()
-                        getExternalFilesDirs(null).forEachIndexed { index, directory ->
+                        val externalDirectories = runCatching { getExternalFilesDirs(null).toList() }
+                            .getOrElse { emptyList() }
+                        externalDirectories.forEachIndexed { index, directory ->
                             val removable = directory != null && Environment.isExternalStorageRemovable(directory)
                             val mounted = directory != null && directory.exists() && directory.canRead()
                             val row = JSONObject()
@@ -823,6 +825,20 @@ class MediaPilotWebService : Service() {
                             }
                             volumes.put(row)
                         }
+                        // SAF tree grants are independent of app-specific external-files
+                        // paths; report the actual selected library destination separately.
+                        val selectedTree = getSharedPreferences("mediapilot_library", MODE_PRIVATE)
+                            .getString("library_tree_uri", null)
+                        val libraryStorage = if (selectedTree.isNullOrBlank()) {
+                            JSONObject().put("selected", false).put("state", "not_configured")
+                        } else {
+                            val status = SafStorageAccess.inspectTree(this@MediaPilotWebService, Uri.parse(selectedTree))
+                            JSONObject().put("selected", true)
+                                .put("state", status.state.name.lowercase())
+                                .put("readable", status.canRead)
+                                .put("writable", status.canWrite)
+                                .put("available", status.isAvailable)
+                        }
                         call.respondText(
                             JSONObject().put("api_version", "v1").put("service", "mediapilot")
                                 .put("status", if (engine?.isStarted() == true) "running" else "starting")
@@ -836,7 +852,7 @@ class MediaPilotWebService : Service() {
                                 .put("storage", JSONObject().put("total_bytes", storageStat.totalBytes)
                                     .put("available_bytes", storageStat.availableBytes)
                                     .put("used_bytes", storageStat.totalBytes - storageStat.availableBytes))
-                                .put("volumes", volumes).toString(),
+                                .put("volumes", volumes).put("library_storage", libraryStorage).toString(),
                             ContentType.Application.Json
                         )
                     }

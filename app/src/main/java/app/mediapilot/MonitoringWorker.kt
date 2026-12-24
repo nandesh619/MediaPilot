@@ -109,6 +109,11 @@ class MonitoringWorker(context: Context, params: WorkerParameters) : CoroutineWo
             schedule(applicationContext, id, retryDelayHours(attempts))
             Result.success()
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            // A cancelled worker may have claimed the wanted item but not yet
+            // completed the torrent enqueue. Release only an in-flight claim.
+            MonitorRecordStore.releaseClaim(
+                applicationContext, id, "Monitoring interrupted; will retry when work resumes"
+            )
             throw cancelled
         } catch (_: Exception) {
             val attempts = item.optInt("attempts", 0) + 1
