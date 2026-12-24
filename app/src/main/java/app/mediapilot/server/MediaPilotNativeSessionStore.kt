@@ -31,7 +31,7 @@ class MediaPilotNativeSessionStore(context: Context) {
     fun read(): String? {
         val iv = preferences.getString(KEY_IV, null) ?: return null
         val ciphertext = preferences.getString(KEY_TOKEN, null) ?: return null
-        return runCatching {
+        return try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(
                 Cipher.DECRYPT_MODE,
@@ -39,7 +39,10 @@ class MediaPilotNativeSessionStore(context: Context) {
                 GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP))
             )
             cipher.doFinal(Base64.decode(ciphertext, Base64.NO_WRAP)).toString(Charsets.UTF_8)
-        }.getOrNull()
+        } catch (_: Exception) {
+            clear()
+            null
+        }
     }
 
     fun clear() {
