@@ -30,13 +30,20 @@ import app.mediapilot.server.MediaPilotAccount
 import app.mediapilot.server.MediaPilotAccountStore
 import app.mediapilot.server.MediaPilotRole
 import app.mediapilot.server.MediaPilotSession
+import app.mediapilot.server.MediaPilotPrincipal
+import app.mediapilot.library.NsfwClassification
 import app.mediapilot.server.MediaPilotAccessPolicy
+import app.mediapilot.server.MediaPilotCatalogAccessPolicy
+import app.mediapilot.server.MediaPilotResourceOwnershipStore
+import app.mediapilot.server.OwnedResourceType
 import androidx.documentfile.provider.DocumentFile
 import android.net.Uri
 import android.os.StatFs
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import java.io.File
+
+private data class TmdbMediaMetadata(val adult: Boolean, val canonicalTitle: String, val year: Int?)
 
 class MediaPilotWebService : Service() {
     private var server: ApplicationEngine? = null
@@ -63,7 +70,7 @@ class MediaPilotWebService : Service() {
                     get("/") { call.respondText(assets.open("mediapilot-web.html").bufferedReader().use { it.readText() }, ContentType.Text.Html) }
 
                     get("/api/v1/auth/status") {
-                        if (!requireAuthorization(call)) return@get
+                        // Public setup probe reveals only whether first Root enrollment has happened.
                         val store = MediaPilotAccountStore(this@MediaPilotWebService)
                         try {
                             call.respondText(
@@ -257,7 +264,11 @@ class MediaPilotWebService : Service() {
                             call.respond(HttpStatusCode.BadRequest, "Provide q and type=movie or tv")
                             return@get
                         }
-                        proxyTmdb(call, "/search/$type", mapOf("query" to query, "include_adult" to (call.request.queryParameters["include_adult"] == "true").toString()))
+                        val principal = resolvePrincipal(call) ?: return@get
+                        val adultAllowed = principal.role == MediaPilotRole.ROOT ||
+                            (principal.role == MediaPilotRole.NORMAL_USER && principal.nsfwAllowed)
+                        val includeAdult = adultAllowed && call.request.queryParameters["include_adult"] == "true"
+                        proxyTmdb(call, "/search/$type", mapOf("query" to query, "include_adult" to includeAdult.toString()))
                     }
                     get("/api/discover") {
                         if (!requireAuthorization(call)) return@get
@@ -274,7 +285,7 @@ class MediaPilotWebService : Service() {
                         )
                         val genres = call.request.queryParameters["with_genres"]?.takeIf { it.matches(Regex("[0-9,]+")) }
                         if (genres != null) params["with_genres"] = genres
-                        val year = call.request.queryParameters["year"]?.toIntOrNull()
+                        var year = call.request.queryParameters["year"]?.toIntOrNull()
                         if (year != null && year in 1900..2100) {
                             params[if (type == "movie") "primary_release_year" else "first_air_date_year"] = year.toString()
                         }
@@ -313,17 +324,37 @@ class MediaPilotWebService : Service() {
                             call.respond(HttpStatusCode.BadRequest, "Provide a valid type and id")
                             return@get
                         }
-                        proxyTmdb(call, "/$type/$id", mapOf("append_to_response" to "credits,videos,watch/providers"))
+                        proxyTmdb(call, "/$type/$id", mapOf("append_to_response" to "credits,videos,watch/providers"), enforceAdultAccess = true)
                     }
                     get("/api/releases") {
                         if (!requireAuthorization(call)) return@get
-                        val title = call.request.queryParameters["title"].orEmpty().trim()
+                        var title = call.request.queryParameters["title"].orEmpty().trim()
                         val type = call.request.queryParameters["type"].orEmpty()
                         val resolution = call.request.queryParameters["resolution"].orEmpty()
                         val language = call.request.queryParameters["language"].orEmpty()
                         val originalLanguage = call.request.queryParameters["original_language"]
-                        val year = call.request.queryParameters["year"]?.toIntOrNull()
-                        val category = IndexerCategory.fromApi(call.request.queryParameters["category"] ?: type)
+                        var year = call.request.queryParameters["year"]?.toIntOrNull()
+                        val rawCategory = call.request.queryParameters["category"] ?: type
+                        val principal = resolvePrincipal(call) ?: return@get
+                        if (rawCategory.equals("nsfw", ignoreCase = true) && !MediaPilotCatalogAccessPolicy.canAccess(principal, NsfwClassification.NSFW)) {
+                            respondApiError(call, HttpStatusCode.Forbidden, "NSFW_ACCESS_DENIED", "This account is not permitted to search NSFW releases")
+                            return@get
+                        }
+                        if (principal.role != MediaPilotRole.ROOT) {
+                            val tmdbId = call.request.queryParameters["tmdb_id"]?.toIntOrNull() ?: 0
+                            val metadata = lookupTmdbMetadata(type, tmdbId)
+                            if (metadata == null) {
+                                respondApiError(call, HttpStatusCode.BadRequest, "TMDB_VERIFICATION_REQUIRED", "A valid TMDB id is required and its metadata must be verifiable before release search")
+                                return@get
+                            }
+                            if (metadata.adult && !MediaPilotCatalogAccessPolicy.canAccess(principal, NsfwClassification.NSFW)) {
+                                respondApiError(call, HttpStatusCode.Forbidden, "NSFW_ACCESS_DENIED", "This account is not permitted to search releases for this title")
+                                return@get
+                            }
+                            title = metadata.canonicalTitle
+                            if (metadata.year != null) year = metadata.year
+                        }
+                        val category = IndexerCategory.fromApi(rawCategory)
                         if (title.isBlank() || type !in listOf("movie", "tv") || category == null ||
                             resolution !in listOf("2160p", "1080p", "720p", "576p", "480p") ||
                             language !in listOf("English", "Hindi")) {
@@ -379,13 +410,39 @@ class MediaPilotWebService : Service() {
                         if (!requireAuthorization(call)) return@post
                         try {
                             val body = JSONObject(call.receiveText())
-                            val title = body.optString("title").trim()
+                            var title = body.optString("title").trim()
                             val type = body.optString("type")
                             val resolution = body.optString("resolution")
                             val language = body.optString("language")
                             val originalLanguage = body.optString("original_language").takeIf { it.isNotBlank() }
-                            val year = body.optString("year").toIntOrNull()
-                            val category = IndexerCategory.fromApi(body.optString("category").ifBlank { type })
+                            var year = body.optString("year").toIntOrNull()
+                            val rawCategory = body.optString("category").ifBlank { type }
+                            val principal = resolvePrincipal(call) ?: return@post
+                            if (rawCategory.equals("nsfw", ignoreCase = true) && !MediaPilotCatalogAccessPolicy.canAccess(principal, NsfwClassification.NSFW)) {
+                                respondApiError(call, HttpStatusCode.Forbidden, "NSFW_ACCESS_DENIED", "This account is not permitted to request NSFW downloads")
+                                return@post
+                            }
+                            // A Normal/Restricted account must tie a request to a TMDB
+                            // record so the server, not the client, decides adult status.
+                            if (principal.role != MediaPilotRole.ROOT) {
+                                val tmdbId = body.optInt("tmdb_id", 0)
+                                if (tmdbId <= 0) {
+                                    respondApiError(call, HttpStatusCode.BadRequest, "TMDB_ID_REQUIRED", "A valid TMDB id is required for user download requests")
+                                    return@post
+                                }
+                                val metadata = lookupTmdbMetadata(type, tmdbId)
+                                if (metadata == null) {
+                                    respondApiError(call, HttpStatusCode.BadGateway, "TMDB_METADATA_UNAVAILABLE", "Could not verify media classification; request denied")
+                                    return@post
+                                }
+                                if (metadata.adult && !MediaPilotCatalogAccessPolicy.canAccess(principal, NsfwClassification.NSFW)) {
+                                    respondApiError(call, HttpStatusCode.Forbidden, "NSFW_ACCESS_DENIED", "This account is not permitted to request this title")
+                                    return@post
+                                }
+                                title = metadata.canonicalTitle
+                                if (metadata.year != null) year = metadata.year
+                            }
+                            val category = IndexerCategory.fromApi(rawCategory)
                             if (title.isBlank() || type !in listOf("movie", "tv") || category == null ||
                                 resolution !in listOf("2160p", "1080p", "720p", "576p", "480p") ||
                                 language !in listOf("English", "Hindi")) {
@@ -423,10 +480,14 @@ class MediaPilotWebService : Service() {
                                         .put("original_language", originalLanguage ?: "")
                                         .put("year", year ?: 0)
                                         .put("monitored", true)
+                                        .put("owner_user_id", principal.userId)
                                         .put("attempts", 0)
                                         .put("state", "waiting")
                                         .put("created_at", System.currentTimeMillis())
                                     MonitoringWorker.saveAndSchedule(this@MediaPilotWebService, monitored)
+                                    MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use {
+                                        it.assign(monitorId, OwnedResourceType.WANTED, principal.userId)
+                                    }
                                     call.respondText(
                                         JSONObject().put("status", "monitored")
                                             .put("message", "No suitable release found. MediaPilot will search again automatically.")
@@ -435,7 +496,8 @@ class MediaPilotWebService : Service() {
                                     )
                                     return@post
                                 }
-                            engine.addMagnet(best.result.magnetUri!!, File(filesDir, "downloads"))
+                            val torrentId = engine.addMagnet(best.result.magnetUri!!, File(filesDir, "downloads"))
+                            MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use { it.assign(torrentId, OwnedResourceType.DOWNLOAD, principal.userId) }
                             MonitorRecordStore.markManualGrab(
                                 this@MediaPilotWebService, title, type, year, best.result.releaseTitle
                             )
@@ -453,7 +515,7 @@ class MediaPilotWebService : Service() {
                         }
                     }
                     post("/api/download") {
-                        if (!requireAuthorization(call)) return@post
+                        if (!requireRootAuthorization(call)) return@post
                         try {
                             val body = JSONObject(call.receiveText())
                             val magnet = body.optString("magnet").trim()
@@ -484,28 +546,33 @@ class MediaPilotWebService : Service() {
                     }
 
                     get("/api/v1/wanted") {
-                        if (!requireAuthorization(call)) return@get
-                        val rows = MonitorRecordStore.list(this@MediaPilotWebService)
-                        call.respondText(
-                            JSONObject().put("api_version", "v1").put("wanted", rows).toString(),
-                            ContentType.Application.Json
-                        )
+                        val session = requireUserSession(call) ?: return@get
+                        val isRoot = session.account.role == MediaPilotRole.ROOT
+                        val all = MonitorRecordStore.list(this@MediaPilotWebService)
+                        val filtered = JSONArray()
+                        MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use { ownership ->
+                            for (index in 0 until all.length()) {
+                                val row = all.optJSONObject(index) ?: continue
+                                if (ownership.canAccess(row.optString("id"), OwnedResourceType.WANTED, session.account.id, isRoot)) filtered.put(row)
+                            }
+                        }
+                        call.respondText(JSONObject().put("api_version", "v1").put("wanted", filtered).toString(), ContentType.Application.Json)
                     }
                     delete("/api/v1/wanted/{id}") {
-                        if (!requireAuthorization(call)) return@delete
+                        val session = requireUserSession(call) ?: return@delete
                         val id = call.parameters["id"].orEmpty()
-                        if (id.isBlank()) {
-                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_ID", "A wanted item id is required")
-                            return@delete
-                        }
-                        if (!MonitorRecordStore.remove(this@MediaPilotWebService, id)) {
-                            respondApiError(call, HttpStatusCode.NotFound, "WANTED_NOT_FOUND", "Wanted item does not exist")
-                        } else {
-                            call.respondText(JSONObject().put("api_version", "v1").put("status", "removed").put("id", id).toString(), ContentType.Application.Json)
-                        }
+                        if (id.isBlank()) { respondApiError(call, HttpStatusCode.BadRequest, "INVALID_ID", "A wanted item id is required"); return@delete }
+                        val ownership = MediaPilotResourceOwnershipStore(this@MediaPilotWebService)
+                        val allowed = ownership.canAccess(id, OwnedResourceType.WANTED, session.account.id, session.account.role == MediaPilotRole.ROOT)
+                        if (!allowed) { ownership.close(); respondApiError(call, HttpStatusCode.NotFound, "WANTED_NOT_FOUND", "Wanted item does not exist"); return@delete }
+                        val removed = MonitorRecordStore.remove(this@MediaPilotWebService, id)
+                        if (removed) ownership.remove(id, OwnedResourceType.WANTED)
+                        ownership.close()
+                        if (!removed) respondApiError(call, HttpStatusCode.NotFound, "WANTED_NOT_FOUND", "Wanted item does not exist")
+                        else call.respondText(JSONObject().put("api_version", "v1").put("status", "removed").put("id", id).toString(), ContentType.Application.Json)
                     }
                     get("/api/v1/indexers") {
-                        if (!requireAuthorization(call)) return@get
+                        if (!requireRootAuthorization(call)) return@get
                         val catalog = IndexerCatalog.builtIn()
                         val rows = JSONArray()
                         catalog.descriptors().forEach { item ->
@@ -527,7 +594,7 @@ class MediaPilotWebService : Service() {
                         )
                     }
                     post("/api/v1/indexers/{id}/enabled") {
-                        if (!requireAuthorization(call)) return@post
+                        if (!requireRootAuthorization(call)) return@post
                         val id = call.parameters["id"].orEmpty()
                         val known = IndexerCatalog.builtIn().descriptors().any { it.id == id }
                         if (!known) {
@@ -544,7 +611,7 @@ class MediaPilotWebService : Service() {
                         call.respondText(JSONObject().put("api_version", "v1").put("id", id).put("enabled", enabled).toString(), ContentType.Application.Json)
                     }
                     post("/api/v1/indexers/test") {
-                        if (!requireAuthorization(call)) return@post
+                        if (!requireRootAuthorization(call)) return@post
                         val catalog = IndexerCatalog.builtIn()
                         val prefs = indexerPreferences()
                         val providers = catalog.providers().filter { prefs.getBoolean("enabled_" + it.id, true) }
@@ -566,7 +633,7 @@ class MediaPilotWebService : Service() {
                         call.respondText(JSONObject().put("api_version", "v1").put("checked_at", System.currentTimeMillis()).put("results", statuses).toString(), ContentType.Application.Json)
                     }
                     get("/api/v1/storage") {
-                        if (!requireAuthorization(call)) return@get
+                        if (!requireRootAuthorization(call)) return@get
                         val libraryPrefs = getSharedPreferences("mediapilot_library", MODE_PRIVATE)
                         val rawTree = libraryPrefs.getString("library_tree_uri", null)
                         val library = JSONObject().put("configured", !rawTree.isNullOrBlank())
@@ -599,7 +666,7 @@ class MediaPilotWebService : Service() {
                         )
                     }
                     get("/api/v1/settings") {
-                        if (!requireAuthorization(call)) return@get
+                        if (!requireRootAuthorization(call)) return@get
                         val prefs = serverSettingsPreferences()
                         call.respondText(
                             JSONObject().put("api_version", "v1")
@@ -610,7 +677,7 @@ class MediaPilotWebService : Service() {
                         )
                     }
                     put("/api/v1/settings") {
-                        if (!requireAuthorization(call)) return@put
+                        if (!requireRootAuthorization(call)) return@put
                         val body = try {
                             JSONObject(call.receiveText())
                         } catch (_: Exception) {
@@ -650,7 +717,7 @@ class MediaPilotWebService : Service() {
                         )
                     }
                     get("/api/v1/downloads") {
-                        if (!requireAuthorization(call)) return@get
+                        val session = requireUserSession(call) ?: return@get
                         val engine = MediaPilotTorrentService.engine
                         if (engine == null) {
                             respondApiError(call, HttpStatusCode.ServiceUnavailable, "ENGINE_STARTING", "Torrent engine is starting")
@@ -658,7 +725,9 @@ class MediaPilotWebService : Service() {
                         }
                         try {
                             val rows = JSONArray()
-                            engine.snapshots().forEach { item ->
+                            val isRoot = session.account.role == MediaPilotRole.ROOT
+                            MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use { ownership ->
+                            engine.snapshots().filter { item -> ownership.canAccess(item.id, OwnedResourceType.DOWNLOAD, session.account.id, isRoot) }.forEach { item ->
                                 rows.put(JSONObject().put("id", item.id).put("name", item.name)
                                     .put("state", item.state.name.lowercase()).put("progress", item.progress)
                                     .put("downloaded_bytes", item.downloadedBytes).put("total_bytes", item.totalBytes)
@@ -667,45 +736,38 @@ class MediaPilotWebService : Service() {
                                     .put("paused", item.paused).put("finished", item.finished)
                                     .put("error", item.error ?: JSONObject.NULL))
                             }
+                            }
                             call.respondText(JSONObject().put("api_version", "v1").put("downloads", rows).toString(), ContentType.Application.Json)
                         } catch (error: Exception) {
                             respondApiError(call, HttpStatusCode.InternalServerError, "DOWNLOAD_LIST_FAILED", error.message ?: "Could not read downloads")
                         }
                     }
                     post("/api/v1/downloads/{id}/pause") {
-                        if (!requireAuthorization(call)) return@post
+                        val session = requireUserSession(call) ?: return@post
                         val id = call.parameters["id"].orEmpty()
+                        val ownership = MediaPilotResourceOwnershipStore(this@MediaPilotWebService)
+                        val allowed = ownership.canAccess(id, OwnedResourceType.DOWNLOAD, session.account.id, session.account.role == MediaPilotRole.ROOT)
+                        ownership.close()
+                        if (!allowed) { respondApiError(call, HttpStatusCode.NotFound, "DOWNLOAD_NOT_FOUND", "Download does not exist"); return@post }
                         val engine = MediaPilotTorrentService.engine
-                        if (id.isBlank() || engine == null) {
-                            respondApiError(call, if (id.isBlank()) HttpStatusCode.BadRequest else HttpStatusCode.ServiceUnavailable,
-                                if (id.isBlank()) "INVALID_ID" else "ENGINE_STARTING", "A valid torrent id and running engine are required")
-                            return@post
-                        }
-                        try {
-                            engine.pause(id)
-                            call.respondText(JSONObject().put("api_version", "v1").put("status", "paused").put("id", id).toString(), ContentType.Application.Json)
-                        } catch (error: Exception) {
-                            respondApiError(call, HttpStatusCode.Conflict, "PAUSE_FAILED", error.message ?: "Could not pause torrent")
-                        }
+                        if (id.isBlank() || engine == null) { respondApiError(call, if (id.isBlank()) HttpStatusCode.BadRequest else HttpStatusCode.ServiceUnavailable, if (id.isBlank()) "INVALID_ID" else "ENGINE_STARTING", "A valid torrent id and running engine are required"); return@post }
+                        try { engine.pause(id); call.respondText(JSONObject().put("api_version", "v1").put("status", "paused").put("id", id).toString(), ContentType.Application.Json) }
+                        catch (error: Exception) { respondApiError(call, HttpStatusCode.Conflict, "PAUSE_FAILED", error.message ?: "Could not pause torrent") }
                     }
                     post("/api/v1/downloads/{id}/resume") {
-                        if (!requireAuthorization(call)) return@post
+                        val session = requireUserSession(call) ?: return@post
                         val id = call.parameters["id"].orEmpty()
+                        val ownership = MediaPilotResourceOwnershipStore(this@MediaPilotWebService)
+                        val allowed = ownership.canAccess(id, OwnedResourceType.DOWNLOAD, session.account.id, session.account.role == MediaPilotRole.ROOT)
+                        ownership.close()
+                        if (!allowed) { respondApiError(call, HttpStatusCode.NotFound, "DOWNLOAD_NOT_FOUND", "Download does not exist"); return@post }
                         val engine = MediaPilotTorrentService.engine
-                        if (id.isBlank() || engine == null) {
-                            respondApiError(call, if (id.isBlank()) HttpStatusCode.BadRequest else HttpStatusCode.ServiceUnavailable,
-                                if (id.isBlank()) "INVALID_ID" else "ENGINE_STARTING", "A valid torrent id and running engine are required")
-                            return@post
-                        }
-                        try {
-                            engine.resume(id)
-                            call.respondText(JSONObject().put("api_version", "v1").put("status", "resumed").put("id", id).toString(), ContentType.Application.Json)
-                        } catch (error: Exception) {
-                            respondApiError(call, HttpStatusCode.Conflict, "RESUME_FAILED", error.message ?: "Could not resume torrent")
-                        }
+                        if (id.isBlank() || engine == null) { respondApiError(call, if (id.isBlank()) HttpStatusCode.BadRequest else HttpStatusCode.ServiceUnavailable, if (id.isBlank()) "INVALID_ID" else "ENGINE_STARTING", "A valid torrent id and running engine are required"); return@post }
+                        try { engine.resume(id); call.respondText(JSONObject().put("api_version", "v1").put("status", "resumed").put("id", id).toString(), ContentType.Application.Json) }
+                        catch (error: Exception) { respondApiError(call, HttpStatusCode.Conflict, "RESUME_FAILED", error.message ?: "Could not resume torrent") }
                     }
                     post("/api/v1/downloads/pause-all") {
-                        if (!requireAuthorization(call)) return@post
+                        if (!requireRootAuthorization(call)) return@post
                         val engine = MediaPilotTorrentService.engine
                         if (engine == null) {
                             respondApiError(call, HttpStatusCode.ServiceUnavailable, "ENGINE_STARTING", "Torrent engine is starting")
@@ -719,7 +781,7 @@ class MediaPilotWebService : Service() {
                         }
                     }
                     post("/api/v1/downloads/resume-all") {
-                        if (!requireAuthorization(call)) return@post
+                        if (!requireRootAuthorization(call)) return@post
                         val engine = MediaPilotTorrentService.engine
                         if (engine == null) {
                             respondApiError(call, HttpStatusCode.ServiceUnavailable, "ENGINE_STARTING", "Torrent engine is starting")
@@ -733,31 +795,24 @@ class MediaPilotWebService : Service() {
                         }
                     }
                     post("/api/v1/downloads/{id}/remove") {
-                        if (!requireAuthorization(call)) return@post
+                        val session = requireUserSession(call) ?: return@post
                         val id = call.parameters["id"].orEmpty()
                         val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
-                        if (id.isBlank() || body == null || !body.has("delete_files") ||
-                            body.opt("delete_files") !is Boolean) {
-                            respondApiError(call, HttpStatusCode.BadRequest, "REMOVAL_CHOICE_REQUIRED",
-                                "Explicitly provide delete_files=true or false. No files were changed.")
-                            return@post
-                        }
+                        if (id.isBlank() || body == null || !body.has("delete_files") || body.opt("delete_files") !is Boolean) { respondApiError(call, HttpStatusCode.BadRequest, "REMOVAL_CHOICE_REQUIRED", "Explicitly provide delete_files=true or false. No files were changed."); return@post }
+                        val ownership = MediaPilotResourceOwnershipStore(this@MediaPilotWebService)
+                        val allowed = ownership.canAccess(id, OwnedResourceType.DOWNLOAD, session.account.id, session.account.role == MediaPilotRole.ROOT)
+                        if (!allowed) { ownership.close(); respondApiError(call, HttpStatusCode.NotFound, "DOWNLOAD_NOT_FOUND", "Download does not exist"); return@post }
                         val engine = MediaPilotTorrentService.engine
-                        if (engine == null) {
-                            respondApiError(call, HttpStatusCode.ServiceUnavailable, "ENGINE_STARTING", "Torrent engine is starting")
-                            return@post
-                        }
+                        if (engine == null) { ownership.close(); respondApiError(call, HttpStatusCode.ServiceUnavailable, "ENGINE_STARTING", "Torrent engine is starting"); return@post }
                         try {
                             val deleteFiles = body.getBoolean("delete_files")
-                            if (!engine.remove(id, deleteFiles)) {
-                                respondApiError(call, HttpStatusCode.NotFound, "TORRENT_NOT_FOUND", "Torrent does not exist")
-                            } else {
-                                call.respondText(JSONObject().put("api_version", "v1").put("status", "removed")
-                                    .put("id", id).put("downloaded_files_deleted", deleteFiles).toString(), ContentType.Application.Json)
+                            if (!engine.remove(id, deleteFiles)) { respondApiError(call, HttpStatusCode.NotFound, "TORRENT_NOT_FOUND", "Torrent does not exist") }
+                            else {
+                                ownership.remove(id, OwnedResourceType.DOWNLOAD)
+                                call.respondText(JSONObject().put("api_version", "v1").put("status", "removed").put("id", id).put("downloaded_files_deleted", deleteFiles).toString(), ContentType.Application.Json)
                             }
-                        } catch (error: Exception) {
-                            respondApiError(call, HttpStatusCode.Conflict, "REMOVE_FAILED", error.message ?: "Could not remove torrent")
-                        }
+                        } catch (error: Exception) { respondApiError(call, HttpStatusCode.Conflict, "REMOVE_FAILED", error.message ?: "Could not remove torrent") }
+                        finally { ownership.close() }
                     }
                     get("/api/v1/library") {
                         if (!requireAuthorization(call)) return@get
@@ -778,9 +833,10 @@ class MediaPilotWebService : Service() {
                                 "limit must be 1..100, offset must be non-negative, and availability must be available, storage_offline or missing")
                             return@get
                         }
+                        val principal = resolvePrincipal(call) ?: return@get
                         val catalog = app.mediapilot.library.LibraryCatalogStore(this@MediaPilotWebService)
                         try {
-                            val all = catalog.list(availability)
+                            val all = catalog.list(availability).filter { MediaPilotCatalogAccessPolicy.canAccess(principal, it.nsfwClassification) }
                             val filtered = if (query.isBlank()) all else all.filter {
                                 it.title.contains(query, ignoreCase = true) ||
                                     it.relativePath.contains(query, ignoreCase = true)
@@ -796,6 +852,7 @@ class MediaPilotWebService : Service() {
                                     .put("year", item.year ?: JSONObject.NULL)
                                     .put("relative_path", item.relativePath)
                                     .put("availability", item.availability.name.lowercase())
+                                    .put("nsfw_classification", item.nsfwClassification.name.lowercase())
                                     .put("updated_at", item.updatedAt))
                             }
                             call.respondText(
@@ -819,10 +876,11 @@ class MediaPilotWebService : Service() {
                             respondApiError(call, HttpStatusCode.BadRequest, "INVALID_LIBRARY_ID", "A library item id is required")
                             return@get
                         }
+                        val principal = resolvePrincipal(call) ?: return@get
                         val catalog = app.mediapilot.library.LibraryCatalogStore(this@MediaPilotWebService)
                         try {
                             val item = catalog.get(id)
-                            if (item == null) {
+                            if (item == null || !MediaPilotCatalogAccessPolicy.canAccess(principal, item.nsfwClassification)) {
                                 respondApiError(call, HttpStatusCode.NotFound, "LIBRARY_ITEM_NOT_FOUND", "Library item does not exist")
                             } else {
                                 call.respondText(
@@ -835,6 +893,7 @@ class MediaPilotWebService : Service() {
                                             .put("year", item.year ?: JSONObject.NULL)
                                             .put("relative_path", item.relativePath)
                                             .put("availability", item.availability.name.lowercase())
+                                            .put("nsfw_classification", item.nsfwClassification.name.lowercase())
                                             .put("updated_at", item.updatedAt))
                                         .toString(),
                                     ContentType.Application.Json
@@ -852,6 +911,32 @@ class MediaPilotWebService : Service() {
                      * allows seeking without loading the whole media file into memory.
                      * The document URI is resolved from the catalog, never from input.
                      */
+                    patch("/api/v1/library/{id}/classification") {
+                        val root = requireRootSession(call) ?: return@patch
+                        val id = call.parameters["id"].orEmpty()
+                        val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
+                        val classification = runCatching {
+                            NsfwClassification.valueOf(body?.optString("classification")?.uppercase().orEmpty())
+                        }.getOrNull()
+                        if (id.isBlank() || classification == null) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_CLASSIFICATION", "Provide a library id and classification: safe or nsfw")
+                            return@patch
+                        }
+                        val catalog = LibraryCatalogStore(this@MediaPilotWebService)
+                        try {
+                            if (!catalog.updateNsfwClassification(id, classification)) {
+                                respondApiError(call, HttpStatusCode.NotFound, "LIBRARY_ITEM_NOT_FOUND", "Library item does not exist")
+                            } else {
+                                call.respondText(
+                                    JSONObject().put("api_version", "v1").put("id", id)
+                                        .put("classification", classification.name.lowercase()).toString(),
+                                    ContentType.Application.Json
+                                )
+                            }
+                        } finally {
+                            catalog.close()
+                        }
+                    }
                     get("/api/v1/library/{id}/stream") {
                         if (!requireAuthorization(call)) return@get
                         val id = call.parameters["id"].orEmpty()
@@ -859,10 +944,11 @@ class MediaPilotWebService : Service() {
                             respondApiError(call, HttpStatusCode.BadRequest, "INVALID_LIBRARY_ID", "A library item id is required")
                             return@get
                         }
+                        val principal = resolvePrincipal(call) ?: return@get
                         val catalog = LibraryCatalogStore(this@MediaPilotWebService)
                         try {
                             val item = catalog.get(id)
-                            if (item == null) {
+                            if (item == null || !MediaPilotCatalogAccessPolicy.canAccess(principal, item.nsfwClassification)) {
                                 respondApiError(call, HttpStatusCode.NotFound, "LIBRARY_ITEM_NOT_FOUND", "Library item does not exist")
                                 return@get
                             }
@@ -931,7 +1017,7 @@ class MediaPilotWebService : Service() {
                         }
                     }
                     get("/api/v1/diagnostics") {
-                        if (!requireAuthorization(call)) return@get
+                        if (!requireRootAuthorization(call)) return@get
                         val rows = JSONArray()
                         MediaPilotTorrentService.engine?.diagnostics().orEmpty().forEach { rows.put(it) }
                         call.respondText(JSONObject().put("api_version", "v1").put("entries", rows).toString(), ContentType.Application.Json)
@@ -995,17 +1081,85 @@ class MediaPilotWebService : Service() {
         )
     }
 
+    /**
+     * All protected routes accept an account Bearer session. The legacy shared
+     * token remains a temporary owner credential for existing clients and is
+     * treated as Root; remove this compatibility path before multi-user rollout.
+     */
+    private fun resolvePrincipal(call: ApplicationCall): MediaPilotPrincipal? {
+        val token = bearerToken(call)
+        if (token != null) {
+            val store = MediaPilotAccountStore(this)
+            return try { store.resolveSession(token)?.account?.principal() } finally { store.close() }
+        }
+        if (authorized(call.request.headers["X-MediaPilot-Token"])) {
+            return MediaPilotPrincipal("legacy-owner", MediaPilotRole.ROOT, nsfwAllowed = true)
+        }
+        return null
+    }
+
+    private suspend fun requireRootAuthorization(call: ApplicationCall): Boolean {
+        val principal = resolvePrincipal(call)
+        if (principal == null) {
+            respondApiError(call, HttpStatusCode.Unauthorized, "UNAUTHORIZED", "A valid account session is required")
+            return false
+        }
+        if (!MediaPilotAccessPolicy.canManageServer(principal)) {
+            respondApiError(call, HttpStatusCode.Forbidden, "ROOT_REQUIRED", "Root access is required for server administration")
+            return false
+        }
+        return true
+    }
+
     private suspend fun requireAuthorization(call: ApplicationCall): Boolean {
-        if (authorized(call.request.headers["X-MediaPilot-Token"])) return true
+        if (resolvePrincipal(call) != null) return true
         if (call.request.path().startsWith("/api/v1/")) {
-            respondApiError(call, HttpStatusCode.Unauthorized, "UNAUTHORIZED", "A valid MediaPilot access token is required")
+            respondApiError(call, HttpStatusCode.Unauthorized, "UNAUTHORIZED", "A valid Bearer session or legacy owner token is required")
         } else {
             call.respond(HttpStatusCode.Unauthorized, "Unauthorized")
         }
         return false
     }
 
-    private suspend fun proxyTmdb(call: ApplicationCall, path: String, parameters: Map<String, String>) {
+    /** Returns null unless TMDB supplies an authoritative adult flag and canonical title. */
+    private fun lookupTmdbMetadata(type: String, tmdbId: Int): TmdbMediaMetadata? {
+        if (type !in listOf("movie", "tv") || tmdbId <= 0) return null
+        val apiKey = getSharedPreferences("mediapilot", MODE_PRIVATE).getString("tmdb_api_key", "").orEmpty()
+        if (apiKey.isBlank()) return null
+        val connection = try {
+            (URL("https://api.themoviedb.org/3/$type/$tmdbId?api_key=" + URLEncoder.encode(apiKey, "UTF-8"))
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 10000
+            }
+        } catch (_: Exception) { return null }
+        return try {
+            if (connection.responseCode !in 200..299) return null
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+            if (!json.has("adult")) return null
+            val canonicalTitle = if (type == "movie") {
+                json.optString("title").ifBlank { json.optString("original_title") }
+            } else {
+                json.optString("name").ifBlank { json.optString("original_name") }
+            }
+            if (canonicalTitle.isBlank()) return null
+            val date = if (type == "movie") json.optString("release_date") else json.optString("first_air_date")
+            TmdbMediaMetadata(json.optBoolean("adult"), canonicalTitle, date.take(4).toIntOrNull())
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private suspend fun proxyTmdb(
+        call: ApplicationCall,
+        path: String,
+        parameters: Map<String, String>,
+        enforceAdultAccess: Boolean = false
+    ) {
         val apiKey = getSharedPreferences("mediapilot", MODE_PRIVATE)
             .getString("tmdb_api_key", "").orEmpty()
         if (apiKey.isBlank()) {
@@ -1029,6 +1183,14 @@ class MediaPilotWebService : Service() {
                     val message = runCatching { JSONObject(body).optString("status_message") }.getOrNull()
                     call.respond(HttpStatusCode.BadGateway, message?.takeIf { it.isNotBlank() } ?: "TMDB request failed (HTTP $code)")
                 } else {
+                    if (enforceAdultAccess) {
+                        val adult = runCatching { JSONObject(body).optBoolean("adult", false) }.getOrDefault(false)
+                        val principal = resolvePrincipal(call)
+                        if (adult && (principal == null || !MediaPilotCatalogAccessPolicy.canAccess(principal, NsfwClassification.NSFW))) {
+                            respondApiError(call, HttpStatusCode.NotFound, "MEDIA_NOT_FOUND", "Media item does not exist")
+                            return
+                        }
+                    }
                     call.respondText(body, ContentType.Application.Json)
                 }
             } finally {
@@ -1206,7 +1368,7 @@ async function showDetails(id,type){
   const releaseList=document.createElement('div');releaseList.className='release-list';
   controls.append(quality,audio,find);releasePanel.append(releaseTitle,controls,releaseStatus,releaseList);
   find.addEventListener('click',async()=>{find.disabled=true;find.textContent='Finding best match…';releaseList.replaceChildren();releaseStatus.textContent='Searching providers and selecting the best suitable release…';try{
-   const response=await fetch('/api/auto-download',{method:'POST',headers:{'Content-Type':'application/json','X-MediaPilot-Token':token.value.trim()},body:JSON.stringify({title:titleName(d,type),type,resolution:quality.value,language:audio.value,original_language:d.original_language||'',year:(d.release_date||d.first_air_date||'').slice(0,4)})});
+   const response=await fetch('/api/auto-download',{method:'POST',headers:{'Content-Type':'application/json','X-MediaPilot-Token':token.value.trim()},body:JSON.stringify({title:titleName(d,type),type,tmdb_id:d.id,resolution:quality.value,language:audio.value,original_language:d.original_language||'',year:(d.release_date||d.first_air_date||'').slice(0,4)})});
    const data=await response.json().catch(()=>({}));
    if(!response.ok)throw Error(data.message||data.error||'No suitable release found');
    if(data.status==='monitored'){releaseStatus.textContent='No suitable release yet. This title is now monitored; MediaPilot will retry automatically.';find.textContent='Monitoring enabled'}else{releaseStatus.textContent='Added to downloads: '+data.title+' · '+data.provider+' · '+(data.resolution||quality.value)+' · '+(data.language||audio.value);find.textContent='Added to downloads'}

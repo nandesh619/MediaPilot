@@ -13,6 +13,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import app.mediapilot.indexer.IndexerCategory
 import app.mediapilot.indexer.IndexerCatalog
+import app.mediapilot.server.MediaPilotResourceOwnershipStore
+import app.mediapilot.server.OwnedResourceType
 import app.mediapilot.providers.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -73,7 +75,11 @@ class MonitoringWorker(context: Context, params: WorkerParameters) : CoroutineWo
                     }
                     val readyEngine = engine ?: error("Torrent engine did not become ready; monitoring search will be retried")
                     if (!MonitorRecordStore.isClaimed(applicationContext, id)) return Result.success()
-                    readyEngine.addMagnet(best.result.magnetUri!!, File(applicationContext.filesDir, "downloads"))
+                    val torrentId = readyEngine.addMagnet(best.result.magnetUri!!, File(applicationContext.filesDir, "downloads"))
+                    val ownerId = item.optString("owner_user_id")
+                    if (ownerId.isNotBlank()) MediaPilotResourceOwnershipStore(applicationContext).use {
+                        it.assign(torrentId, OwnedResourceType.DOWNLOAD, ownerId)
+                    }
                     MonitorRecordStore.finishGrab(
                         applicationContext, id, true, "Download queued: " + best.result.releaseTitle
                     )

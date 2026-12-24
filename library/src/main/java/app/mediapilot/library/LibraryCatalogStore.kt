@@ -8,6 +8,9 @@ import android.database.sqlite.SQLiteOpenHelper
 
 enum class CatalogAvailability { AVAILABLE, STORAGE_OFFLINE, MISSING }
 
+/** UNKNOWN is the safe migration default until Root explicitly classifies an item. */
+enum class NsfwClassification { UNKNOWN, SAFE, NSFW }
+
 data class LibraryCatalogItem(
     val id: String,
     val tmdbId: Int?,
@@ -18,6 +21,7 @@ data class LibraryCatalogItem(
     val documentUri: String,
     val volumeId: String?,
     val availability: CatalogAvailability = CatalogAvailability.AVAILABLE,
+    val nsfwClassification: NsfwClassification = NsfwClassification.UNKNOWN,
     val updatedAt: Long = System.currentTimeMillis()
 )
 
@@ -41,6 +45,7 @@ class LibraryCatalogStore(context: Context) :
                 document_uri TEXT NOT NULL,
                 volume_id TEXT,
                 availability TEXT NOT NULL,
+                nsfw_classification TEXT NOT NULL DEFAULT 'UNKNOWN',
                 updated_at INTEGER NOT NULL
             )
             """.trimIndent()
@@ -51,6 +56,9 @@ class LibraryCatalogStore(context: Context) :
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 1) onCreate(db)
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE $TABLE ADD COLUMN nsfw_classification TEXT NOT NULL DEFAULT 'UNKNOWN'")
+        }
     }
 
     fun upsert(item: LibraryCatalogItem) {
@@ -76,6 +84,14 @@ class LibraryCatalogStore(context: Context) :
         ).use { cursor ->
             buildList { while (cursor.moveToNext()) add(cursor.toItem()) }
         }
+    }
+
+    fun updateNsfwClassification(id: String, classification: NsfwClassification): Boolean {
+        val values = ContentValues().apply {
+            put("nsfw_classification", classification.name)
+            put("updated_at", System.currentTimeMillis())
+        }
+        return writableDatabase.update(TABLE, values, "id = ?", arrayOf(id)) == 1
     }
 
     fun updateAvailability(id: String, availability: CatalogAvailability): Boolean {
@@ -104,6 +120,7 @@ class LibraryCatalogStore(context: Context) :
         put("document_uri", documentUri)
         put("volume_id", volumeId)
         put("availability", availability.name)
+        put("nsfw_classification", nsfwClassification.name)
         put("updated_at", updatedAt)
     }
 
@@ -119,12 +136,13 @@ class LibraryCatalogStore(context: Context) :
         documentUri = getString(getColumnIndexOrThrow("document_uri")),
         volumeId = getString(getColumnIndexOrThrow("volume_id")),
         availability = CatalogAvailability.valueOf(getString(getColumnIndexOrThrow("availability"))),
+        nsfwClassification = runCatching { NsfwClassification.valueOf(getString(getColumnIndexOrThrow("nsfw_classification"))) }.getOrDefault(NsfwClassification.UNKNOWN),
         updatedAt = getLong(getColumnIndexOrThrow("updated_at"))
     )
 
     companion object {
         private const val DATABASE_NAME = "mediapilot_library_catalog.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
         private const val TABLE = "library_catalog"
     }
 }

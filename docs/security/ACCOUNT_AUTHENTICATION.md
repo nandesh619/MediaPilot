@@ -1,6 +1,6 @@
 # Persistent accounts and authentication foundation
 
-This change introduces local account persistence and cryptographic primitives. It does not yet switch HTTP authorization from the legacy shared token to user sessions.
+This implementation adds persistent accounts, session authentication, native account management, and catalogue-level NSFW classification. The legacy shared owner token remains as a compatibility path and is treated as a Root-equivalent credential; it must be retired before untrusted multi-user rollout.
 
 ## Account model
 - Stable UUID account IDs and case-insensitive unique usernames.
@@ -18,7 +18,7 @@ This change introduces local account persistence and cryptographic primitives. I
 - Default session lifetime is 30 days; the store caps requested lifetimes at 90 days.
 
 ## Deliberate integration boundary
-The current web service still authorizes requests with X-MediaPilot-Token. This foundation does not create a default Root account, expose account-management routes, or accept session tokens on existing routes. Those steps require explicit first-run local Root enrollment and route-by-route principal enforcement; enabling sessions before that enforcement would create a false sense of multi-user security.
+Protected API routes now accept Authorization: Bearer <token> and resolve the token to an enabled, unexpired account session. The legacy X-MediaPilot-Token remains accepted as a temporary owner credential and resolves to a Root-equivalent principal. This compatibility path bypasses per-user restrictions by design and is not suitable for sharing with Normal or Restricted users. Root-only account administration and NSFW classification endpoints require a real Root bearer session.
 
 ## Next required work
 1. Add a local first-run Root enrollment flow with no default credentials.
@@ -45,4 +45,52 @@ All endpoints are under `/api/v1`.
 
 Root enrollment is intentionally gated by the existing server token, which is already held by the server owner. The first-Root creation is transactional so two simultaneous enrollment requests cannot create two Root accounts. The account-management API requires a Root session, not the legacy shared token.
 
-Existing catalogue, search, download, and streaming endpoints still use the legacy shared token in this phase. Session support is not yet a complete replacement for that authorization model. Do not expose the server port to the public internet.
+Protected routes accept Bearer sessions, while the legacy token remains a Root-equivalent compatibility credential. Session support is not yet a complete multi-user authorization model because download ownership and queue isolation are not implemented. Do not expose the server port to the public internet.
+
+## Current route enforcement (incremental)
+
+- Protected routes accept Bearer sessions through the common authorization guard. Existing shared-token clients continue to work as a temporary Root-equivalent owner path.
+- Root-only user administration and classification updates require a Root Bearer session.
+- The library catalogue database is now schema version 2 with an `nsfw_classification` field: `UNKNOWN`, `SAFE`, or `NSFW`. Existing rows migrate to `UNKNOWN`.
+- `UNKNOWN` items are hidden from Restricted users and Normal users without explicit NSFW permission. Root and NSFW-enabled Normal users can see them pending classification.
+- Library list, item detail, and stream endpoints all apply the same catalogue policy. Stream authorization happens before opening the SAF document.
+- Root can classify a catalogue item using `PATCH /api/v1/library/{id}/classification` with JSON `{"classification":"safe"}` or `{"classification":"nsfw"}`.
+- TMDB search forces `include_adult=false` for users without NSFW permission. Direct details lookup checks the TMDB `adult` flag before returning the response.
+- Release search and automatic-download requests explicitly tagged `category:"nsfw"` are denied unless the account has NSFW permission.
+
+## Remaining security gaps
+
+- The legacy shared token is still accepted by protected routes as Root-equivalent. Anyone holding it has Root-level API access. Do not share it with Restricted or Normal users; do not expose port 8787 to the internet.
+- The browser dashboard now uses account login and Bearer sessions. The legacy token is used only once during first-Root enrollment; it is not saved or used for normal browser API requests.
+- Request/download ownership and per-user queue visibility are not yet implemented; authenticated users currently share server-level download state.
+- NSFW classification is manual. Unknown items are fail-closed for users without NSFW permission, but Root must classify the catalogue.
+- Device-level and end-to-end authorization tests remain pending.
+- Server settings, indexer administration, storage details, wanted-list administration, diagnostics, and shared download queue controls now require Root authorization.
+- Direct magnet injection is Root-only. Normal/Restricted user requests must use the metadata-verified automatic request path.
+- Non-Root release searches and automatic download requests require a TMDB id; the server fetches the TMDB record and denies NSFW titles when the account lacks permission.
+- Root account creation and access management still require a real Root Bearer session. The old shared token is not accepted by the account-admin endpoints.
+
+## Browser account experience
+
+The MediaPilot website is the primary account interface. It uses the account API and browser-tab session storage:
+- First-run setup checks a public endpoint that reveals only whether Root enrollment has happened.
+- Initial Root enrollment requires the existing owner-held legacy token once. The website sends it only to the enrollment endpoint and does not persist it.
+- Sign-in uses username/password and receives a Bearer session. The website stores the session in sessionStorage, not localStorage, and validates it with GET /api/v1/auth/me on page load.
+- Logout revokes the server session and clears browser session state.
+- Root sees administration, indexer, system and user-management navigation. Root can create Normal/Restricted accounts, disable accounts, and control NSFW permission for Normal accounts.
+- Restricted users never receive NSFW navigation. Normal users see it only when server-side NSFW permission is enabled.
+- Normal and Restricted accounts are not shown the shared download queue or Root-only diagnostics/storage/indexer controls until per-user queue ownership and isolation are implemented.
+- Protected website APIs use Bearer sessions. The website does not save or use the legacy shared owner token after first-time enrollment.
+
+The public GET /api/v1/auth/status endpoint returns only whether a Root account exists. It does not return account details or secrets.
+
+ 
+## Per-user request and download ownership
+
+- Automatic requests are assigned to the authenticated account. Wanted-title records include the requesting account ID, and a separate SQLite ownership database records wanted and download ownership.
+- When a direct automatic request or monitored wanted item adds a torrent, the torrent engine returns its canonical info-hash and the server stores it against the requesting account.
+- The downloads endpoint returns all downloads to Root and only owned downloads to Normal/Restricted users. Per-download pause, resume, and remove routes enforce the same owner-or-Root check and return 404 for resources owned by another account.
+- Remove still requires an explicit delete_files boolean for every user.
+- Wanted-list reads and deletion use the same owner-or-Root rule. Scheduled monitor jobs preserve the requester ID and attach ownership when they later add a torrent.
+- Existing queue entries with no ownership record remain Root-only; they are not automatically assigned to a user.
+- Global pause-all/resume-all and direct magnet injection remain Root-only.

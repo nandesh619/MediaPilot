@@ -65,10 +65,11 @@ class MediaPilotAccountStore(context: Context) :
         }
         require(displayName.isNotBlank()) { "Display name is required." }
         require(role != MediaPilotRole.ROOT || !nsfwAllowed) { "Root NSFW access is implicit." }
+        val effectiveNsfwAllowed = role == MediaPilotRole.NORMAL_USER && nsfwAllowed
         val digest = MediaPilotCredentialSecurity.hashPassword(password)
         val now = System.currentTimeMillis()
         val account = MediaPilotAccount(UUID.randomUUID().toString(), normalized, displayName.trim(),
-            role, nsfwAllowed, true, now, now)
+            role, effectiveNsfwAllowed, true, now, now)
         val values = ContentValues().apply {
             put("id", account.id); put("username", account.username); put("display_name", account.displayName)
             put("role", account.role.name); put("nsfw_allowed", if (account.nsfwAllowed) 1 else 0)
@@ -111,21 +112,32 @@ class MediaPilotAccountStore(context: Context) :
     }
 
     /** The bearer token is returned once; only its SHA-256 fingerprint is persisted. */
+    /** The bearer token is returned once; only its SHA-256 fingerprint is persisted. */
+    @Synchronized
     fun createSession(accountId: String, lifetimeMillis: Long = DEFAULT_SESSION_LIFETIME): Pair<MediaPilotSession, String> {
         require(lifetimeMillis in 60_000L..MAX_SESSION_LIFETIME) { "Invalid session lifetime." }
-        val account = getAccount(accountId) ?: throw IllegalArgumentException("Account does not exist.")
-        require(account.enabled) { "Disabled accounts cannot create sessions." }
-        val token = MediaPilotCredentialSecurity.newSessionToken()
-        val now = System.currentTimeMillis()
-        val id = UUID.randomUUID().toString()
-        val expires = now + lifetimeMillis
-        val values = ContentValues().apply {
-            put("id", id); put("account_id", accountId)
-            put("token_hash", MediaPilotCredentialSecurity.fingerprintSessionToken(token))
-            put("created_at", now); put("expires_at", expires); putNull("revoked_at")
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            // Read enabled state inside the same write transaction as session creation.
+            // This serializes against disable/revoke so a race cannot resurrect a session.
+            val account = getAccount(accountId) ?: throw IllegalArgumentException("Account does not exist.")
+            require(account.enabled) { "Disabled accounts cannot create sessions." }
+            val token = MediaPilotCredentialSecurity.newSessionToken()
+            val now = System.currentTimeMillis()
+            val id = UUID.randomUUID().toString()
+            val expires = now + lifetimeMillis
+            val values = ContentValues().apply {
+                put("id", id); put("account_id", accountId)
+                put("token_hash", MediaPilotCredentialSecurity.fingerprintSessionToken(token))
+                put("created_at", now); put("expires_at", expires); putNull("revoked_at")
+            }
+            db.insertOrThrow("sessions", null, values)
+            db.setTransactionSuccessful()
+            return MediaPilotSession(id, account, now, expires) to token
+        } finally {
+            db.endTransaction()
         }
-        writableDatabase.insertOrThrow("sessions", null, values)
-        return MediaPilotSession(id, account, now, expires) to token
     }
 
     fun resolveSession(token: String, now: Long = System.currentTimeMillis()): MediaPilotSession? {
@@ -154,16 +166,31 @@ class MediaPilotAccountStore(context: Context) :
             arrayOf(MediaPilotCredentialSecurity.fingerprintSessionToken(token))) == 1
     }
 
+    @Synchronized
     fun updateAccountAccess(accountId: String, enabled: Boolean, nsfwAllowed: Boolean): Boolean {
-        val account = getAccount(accountId) ?: return false
-        val values = ContentValues().apply {
-            put("enabled", if (enabled) 1 else 0)
-            put("nsfw_allowed", if (account.role == MediaPilotRole.RESTRICTED_USER) 0 else if (nsfwAllowed) 1 else 0)
-            put("updated_at", System.currentTimeMillis())
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val account = getAccount(accountId) ?: return false
+            if (account.role == MediaPilotRole.ROOT && !enabled) {
+                val activeRoots = db.rawQuery(
+                    "SELECT COUNT(*) FROM accounts WHERE role = ? AND enabled = 1",
+                    arrayOf(MediaPilotRole.ROOT.name)
+                ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+                check(activeRoots > 1) { "Cannot disable the last active Root account." }
+            }
+            val values = ContentValues().apply {
+                put("enabled", if (enabled) 1 else 0)
+                put("nsfw_allowed", if (account.role == MediaPilotRole.NORMAL_USER && nsfwAllowed) 1 else 0)
+                put("updated_at", System.currentTimeMillis())
+            }
+            val changed = db.update("accounts", values, "id = ?", arrayOf(accountId)) == 1
+            if (changed && !enabled) revokeAllSessions(accountId)
+            db.setTransactionSuccessful()
+            return changed
+        } finally {
+            db.endTransaction()
         }
-        val changed = writableDatabase.update("accounts", values, "id = ?", arrayOf(accountId)) == 1
-        if (changed && !enabled) revokeAllSessions(accountId)
-        return changed
     }
 
     fun getAccount(id: String): MediaPilotAccount? =

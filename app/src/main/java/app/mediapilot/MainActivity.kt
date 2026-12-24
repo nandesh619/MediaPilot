@@ -213,7 +213,7 @@ private fun MediaPilotApp(
         },
         bottomBar = {
             NavigationBar(containerColor = Color(0xFF1D2E4B)) {
-                listOf("Discover", "Library", "Downloads", "Logs", "Settings").forEachIndexed { index, label ->
+                listOf("Discover", "Library", "Downloads", "Logs", "Settings", "Accounts").forEachIndexed { index, label ->
                     NavigationBarItem(
                         selected = selectedTab == index,
                         onClick = { selectedTab = index },
@@ -330,7 +330,7 @@ private fun MediaPilotApp(
                 torrentDiagnostics = torrentDiagnostics,
                 modifier = Modifier.padding(innerPadding)
             )
-            else -> SettingsScreen(
+            4 -> SettingsScreen(
                 apiKey = apiKey,
                 webToken = webToken,
                 webRunning = webRunning,
@@ -342,6 +342,7 @@ private fun MediaPilotApp(
                 onSaveApiKey = onSaveApiKey,
                 modifier = Modifier.padding(innerPadding)
             )
+            else -> AccountsScreen(modifier = Modifier.padding(innerPadding))
         }
     }
 }
