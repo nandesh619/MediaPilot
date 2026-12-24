@@ -10,7 +10,7 @@ import android.database.sqlite.SQLiteOpenHelper
  * Small durable import-job journal. SQLite transactions protect state changes
  * across process death; this store deliberately does not perform file I/O.
  */
-class ImportJobStore(context: Context) :
+class ImportJobStore(context: Context) : ImportJobRepository,
     SQLiteOpenHelper(context.applicationContext, DATABASE_NAME, null, DATABASE_VERSION) {
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -51,11 +51,11 @@ class ImportJobStore(context: Context) :
         return job
     }
 
-    fun get(id: String): ImportJob? =
+    override fun get(id: String): ImportJob? =
         readableDatabase.query(TABLE, null, "id = ?", arrayOf(id), null, null, null)
             .use { cursor -> if (cursor.moveToFirst()) cursor.toImportJob() else null }
 
-    fun listRecoverable(): List<ImportJob> {
+    override fun listRecoverable(): List<ImportJob> {
         val states = arrayOf(
             ImportJobState.QUEUED.name,
             ImportJobState.RETRY_PENDING.name,
@@ -72,7 +72,7 @@ class ImportJobStore(context: Context) :
      * Compare-and-set transition: a stale worker cannot overwrite a newer state.
      * Returns false when the job is missing or its current state differs.
      */
-    fun transition(
+    override fun transition(
         id: String,
         expected: ImportJobState,
         next: ImportJobState,
@@ -123,7 +123,7 @@ class ImportJobStore(context: Context) :
         return recovered
     }
 
-    fun incrementAttemptAndRetry(id: String, expected: ImportJobState): Boolean {
+    override fun incrementAttemptAndRetry(id: String, expected: ImportJobState): Boolean {
         require(ImportJobStateMachine.canTransition(expected, ImportJobState.RETRY_PENDING))
         val db = writableDatabase
         db.beginTransaction()
