@@ -686,8 +686,8 @@ class MediaPilotWebService : Service() {
                                 respondApiError(call, HttpStatusCode.ServiceUnavailable, "MEDIA_UNAVAILABLE", "The media storage is not currently available")
                                 return@get
                             }
-                            val uri = try { Uri.parse(item.documentUri) } catch (_: Exception) { null }
-                            if (uri == null || uri.scheme != "content") {
+                            val uri = Uri.parse(item.documentUri)
+                            if (uri.scheme != "content") {
                                 respondApiError(call, HttpStatusCode.Conflict, "INVALID_MEDIA_DOCUMENT", "The catalogued media document cannot be opened")
                                 return@get
                             }
@@ -697,35 +697,37 @@ class MediaPilotWebService : Service() {
                                 respondApiError(call, HttpStatusCode.ServiceUnavailable, "MEDIA_STORAGE_OFFLINE", "Reconnect the media storage and refresh the library")
                                 return@get
                             }
-                            descriptor.use { pfd ->
-                                val length = pfd.statSize
-                                if (length < 0L) {
-                                    respondApiError(call, HttpStatusCode.Conflict, "MEDIA_LENGTH_UNKNOWN", "The storage provider does not expose a seekable file length")
-                                    return@get
+                            val length = descriptor.use { it.statSize }
+                            if (length < 0L) {
+                                respondApiError(call, HttpStatusCode.Conflict, "MEDIA_LENGTH_UNKNOWN", "The storage provider does not expose a seekable file length")
+                                return@get
+                            }
+                            val range = app.mediapilot.server.MediaByteRangeParser.parse(
+                                call.request.headers[HttpHeaders.Range], length
+                            )
+                            call.response.headers.append(HttpHeaders.AcceptRanges, "bytes")
+                            call.response.headers.append(HttpHeaders.CacheControl, "private, no-store")
+                            val mime = contentResolver.getType(uri)?.let { runCatching { ContentType.parse(it) }.getOrNull() }
+                                ?: ContentType.Application.OctetStream
+                            when (range) {
+                                app.mediapilot.server.MediaRangeResult.Unsatisfiable -> {
+                                    call.response.headers.append(HttpHeaders.ContentRange, "bytes */$length")
+                                    call.respond(HttpStatusCode.RangeNotSatisfiable)
                                 }
-                                val range = app.mediapilot.server.MediaByteRangeParser.parse(
-                                    call.request.headers[HttpHeaders.Range], length
-                                )
-                                call.response.headers.append(HttpHeaders.AcceptRanges, "bytes")
-                                call.response.headers.append(HttpHeaders.CacheControl, "private, no-store")
-                                val mime = contentResolver.getType(uri)?.let { runCatching { ContentType.parse(it) }.getOrNull() }
-                                    ?: ContentType.Application.OctetStream
-                                when (range) {
-                                    app.mediapilot.server.MediaRangeResult.Unsatisfiable -> {
-                                        call.response.headers.append(HttpHeaders.ContentRange, "bytes */$length")
-                                        call.respond(HttpStatusCode.RangeNotSatisfiable)
-                                    }
-                                    app.mediapilot.server.MediaRangeResult.FullResponse -> {
-                                        call.response.headers.append(HttpHeaders.ContentLength, length.toString())
-                                        call.respondOutputStream(mime, HttpStatusCode.OK) {
-                                            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                app.mediapilot.server.MediaRangeResult.FullResponse -> {
+                                    call.response.headers.append(HttpHeaders.ContentLength, length.toString())
+                                    call.respondOutputStream(mime, HttpStatusCode.OK) {
+                                        withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            val live = contentResolver.openFileDescriptor(uri, "r")
+                                                ?: throw java.io.IOException("Media storage disconnected before streaming")
+                                            live.use { pfd ->
                                                 java.io.FileInputStream(pfd.fileDescriptor).use { input ->
                                                     input.channel.position(0L)
                                                     val buffer = ByteArray(64 * 1024)
                                                     var remaining = length
                                                     while (remaining > 0L) {
                                                         val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                                                        if (read < 0) break
+                                                        if (read < 0) throw java.io.EOFException("Media file ended before its catalogued length")
                                                         write(buffer, 0, read)
                                                         remaining -= read
                                                     }
@@ -733,22 +735,26 @@ class MediaPilotWebService : Service() {
                                             }
                                         }
                                     }
-                                    is app.mediapilot.server.MediaRangeResult.Partial -> {
-                                        val selected = range.range
-                                        call.response.headers.append(
-                                            HttpHeaders.ContentRange,
-                                            "bytes \${selected.start}-\${selected.endInclusive}/$length"
-                                        )
-                                        call.response.headers.append(HttpHeaders.ContentLength, selected.length.toString())
-                                        call.respondOutputStream(mime, HttpStatusCode.PartialContent) {
-                                            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                }
+                                is app.mediapilot.server.MediaRangeResult.Partial -> {
+                                    val selected = range.range
+                                    call.response.headers.append(
+                                        HttpHeaders.ContentRange,
+                                        "bytes \${selected.start}-\${selected.endInclusive}/$length"
+                                    )
+                                    call.response.headers.append(HttpHeaders.ContentLength, selected.length.toString())
+                                    call.respondOutputStream(mime, HttpStatusCode.PartialContent) {
+                                        withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            val live = contentResolver.openFileDescriptor(uri, "r")
+                                                ?: throw java.io.IOException("Media storage disconnected before streaming")
+                                            live.use { pfd ->
                                                 java.io.FileInputStream(pfd.fileDescriptor).use { input ->
                                                     input.channel.position(selected.start)
                                                     val buffer = ByteArray(64 * 1024)
                                                     var remaining = selected.length
                                                     while (remaining > 0L) {
                                                         val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                                                        if (read < 0) break
+                                                        if (read < 0) throw java.io.EOFException("Media file ended before the requested range")
                                                         write(buffer, 0, read)
                                                         remaining -= read
                                                     }
