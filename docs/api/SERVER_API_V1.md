@@ -8,6 +8,8 @@ Every `/api/v1/**` route requires the `X-MediaPilot-Token` header. The token is 
 
 The server currently listens on the local network over HTTP. Do not forward port 8787 to the public internet or use this API on an untrusted network. TLS / secure pairing is a separate hardening task.
 
+**Current access-control limitation:** authentication is currently a shared server-wide token, not named user accounts or role-based authorization. Root / Normal / Restricted roles and per-user NSFW permissions are not yet implemented. Do not treat catalogue filtering or this shared token as sufficient NSFW access control.
+
 ## Response conventions
 
 Successful responses are JSON and include `api_version: "v1"` where defined.
@@ -42,6 +44,7 @@ Clients should branch on `error.code`, not parse the message. HTTP status codes 
 | POST | `/api/v1/downloads/{id}/remove` | Remove a torrent with an explicit data decision |
 | GET | `/api/v1/library` | Search and page through imported library items |
 | GET | `/api/v1/library/{id}` | Read one imported library item |
+| GET | `/api/v1/library/{id}/stream` | Stream an available library item with HTTP byte ranges |
 | GET | `/api/v1/diagnostics` | Recent torrent-engine diagnostics |
 
 ### Health
@@ -75,6 +78,20 @@ The response includes `total`, `limit`, `offset` and `items`. Each item includes
 
 `GET /api/v1/library/{id}` returns one item in an `item` object, or `404 LIBRARY_ITEM_NOT_FOUND`.
 
+### Media streaming
+
+`GET /api/v1/library/{id}/stream` streams the file associated with an existing library catalogue ID. The client must send the shared `X-MediaPilot-Token` header. The route resolves the SAF document URI from the server-side catalogue; clients cannot submit an arbitrary URI or filesystem path.
+
+- Only catalogue items marked available and backed by a readable `content://` document with a known length can be streamed.
+- `Accept-Ranges: bytes` is returned. A request without a supported byte range returns `200 OK` and the complete representation.
+- A valid single `Range: bytes=start-end`, open-ended range, or suffix range returns `206 Partial Content`, with `Content-Length` and `Content-Range`.
+- An unsatisfiable or malformed byte range, or a multiple-range request, returns `416 Range Not Satisfiable` with `Content-Range: bytes */{length}`.
+- Unknown range units are ignored and result in a full `200 OK` response.
+- Responses use the SAF provider MIME type when available, otherwise `application/octet-stream`. The response is marked `Cache-Control: private, no-store`.
+- A storage provider that cannot expose a seekable length is rejected with `409 MEDIA_LENGTH_UNKNOWN`. A disconnected or failing provider can interrupt an in-progress stream; clients should surface the playback error and retry after storage is available.
+
+The implementation uses bounded reads and seeks to the requested offset. Real playback, seek, and removable-volume disconnect/reconnect behavior still require validation on Android hardware. The endpoint is not a substitute for per-user authorization: all current callers share the server token, so do not expose it to untrusted users.
+
 ### Removal safety
 
 `POST /api/v1/downloads/{id}/remove`
@@ -96,7 +113,6 @@ A missing or non-boolean choice returns `400 REMOVAL_CHOICE_REQUIRED` and does n
 ## Compatibility
 
 Existing discovery endpoints under `/api/*` remain available for the current web page during migration. New management clients must use `/api/v1/*`. Future breaking changes require a new version prefix; additive fields may be introduced within v1.
-
 
 ### Server settings
 
