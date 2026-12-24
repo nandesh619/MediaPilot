@@ -433,50 +433,29 @@ class MediaPilotTorrentEngine(
             check(handle.status(TorrentHandle.QUERY_NAME).isFinished()) {
                 "Cannot release an incomplete torrent."
             }
-            val queuedEntry = queueStore.load().firstOrNull { it.id.equals(id, true) }
-                ?: error("Completed torrent is missing its durable queue entry")
-            // Commit removal from the durable registry first. If the process dies
-            // after this point, restart cannot resurrect the released torrent.
-            // If native removal fails in-process, restore the queue record.
+            handle.pause()
+            session.remove(handle)
             queueStore.remove(id)
-            try {
-                handle.pause()
-                session.remove(handle)
-                resumeStore.delete(id)
-                restoreFailures.remove(id)
-                progressMarks.remove(id)
-                true
-            } catch (failure: Exception) {
-                runCatching { queueStore.upsert(queuedEntry) }
-                    .onFailure { rollback -> failure.addSuppressed(rollback) }
-                throw failure
-            }
+            resumeStore.delete(id)
+            restoreFailures.remove(id)
+            progressMarks.remove(id)
+            true
         }
     }
 
     suspend fun remove(id: String, deleteFiles: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             val handle = findHandleLocked(id) ?: return@withLock false
-            val queuedEntry = queueStore.load().firstOrNull { it.id.equals(id, true) }
-                ?: error("Torrent is missing its durable queue entry")
-            // Durable intent is removed before native session mutation so a crash
-            // cannot leave an active torrent that reappears on the next start.
-            queueStore.remove(id)
-            try {
-                if (deleteFiles) {
-                    session.remove(handle, SessionHandle.DELETE_FILES)
-                    resumeStore.delete(id)
-                } else {
-                    session.remove(handle)
-                }
-                restoreFailures.remove(id)
-                progressMarks.remove(id)
-                true
-            } catch (failure: Exception) {
-                runCatching { queueStore.upsert(queuedEntry) }
-                    .onFailure { rollback -> failure.addSuppressed(rollback) }
-                throw failure
+            if (deleteFiles) {
+                session.remove(handle, SessionHandle.DELETE_FILES)
+                resumeStore.delete(id)
+            } else {
+                session.remove(handle)
             }
+            queueStore.remove(id)
+            restoreFailures.remove(id)
+            progressMarks.remove(id)
+            true
         }
     }
 
