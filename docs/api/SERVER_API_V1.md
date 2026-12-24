@@ -112,3 +112,26 @@ Existing discovery endpoints under `/api/*` remain available for the current web
 ```
 
 Resolution must be one of `2160p`, `1080p`, `720p`, `576p`, or `480p`. Audio language must be `English` or `Hindi`. This is the companion-language preference for other foreign-language titles. The release matcher applies title-aware rules: English titles prefer English (English + Hindi ranks highest); Korean titles prefer English or Hindi, with Korean as fallback; South Indian titles prefer original + Hindi, then original; other foreign titles prefer original + the selected companion language. Invalid values return a machine-readable v1 error. Values are stored on the Android host and shared across browser clients. Users can still override resolution and companion language for an individual title.
+
+
+## Security and compatibility boundaries
+
+- The current v1 implementation uses one server-wide access token in the `X-MediaPilot-Token` header. It does not yet provide named accounts, per-client credentials, token rotation/revocation, or Root / Normal / Restricted roles.
+- The current transport is plain HTTP on the trusted LAN. Do not expose port 8787 through router port-forwarding, public reverse proxies, guest Wi-Fi, or other untrusted networks. Header authentication does not encrypt credentials or media.
+- NSFW authorization is not yet a complete per-user server-side policy. Do not treat the current v1 discovery endpoints as safe for Restricted accounts. Multi-user role enforcement must be completed before household accounts are enabled.
+- No playback or media-file delivery route is part of the current v1 contract. A client must not infer a streaming URL from a catalogue document URI; SAF URIs remain private to the Android host.
+
+### Validation rules
+
+Management clients must:
+1. Send the access token on every v1 request, including read-only requests.
+2. Treat a 401 response as an authentication failure and stop retrying with the same invalid token.
+3. Treat 400 responses as caller/input errors, 404 as missing resources, 409 as state conflicts, 503 as temporary service unavailability, and 500/502 as server or upstream failures.
+4. Parse the stable `error.code` field; the human-readable `error.message` is diagnostic text and may change.
+5. Never assume a missing optional field is an empty string, zero, or false unless the endpoint explicitly documents that default.
+
+### Planned compatibility boundary
+
+The following capabilities are intentionally not advertised as implemented in v1 yet: multi-user account management, per-user NSFW policy, credential rotation/revocation, metadata/search DTO stabilization for Kodi, playback sessions, and authenticated media streaming. They require explicit endpoint definitions and tests before a client depends on them.
+
+Breaking changes require a new `/api/v2` prefix. Additive optional response fields may be introduced in v1. Existing v1 field meanings and the explicit `delete_files` removal decision must not be changed in-place.
