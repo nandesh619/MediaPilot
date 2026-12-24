@@ -393,7 +393,7 @@ class MediaPilotWebService : Service() {
                                 respondApiError(call, HttpStatusCode.NotFound, "MEDIA_NOT_FOUND", "Media item does not exist")
                                 return@get
                             }
-                            val state = MediaPilotPlaybackStateStore(this@MediaPilotWebService).get(principal.accountId, id)
+                            val state = MediaPilotPlaybackStateStore(this@MediaPilotWebService).get(principal.userId, id)
                             val response = JSONObject().put("api_version", "v1").put("media_id", id)
                             if (state == null) {
                                 response.put("state", JSONObject.NULL)
@@ -446,7 +446,7 @@ class MediaPilotWebService : Service() {
                             }
                             val saved = try {
                                 MediaPilotPlaybackStateStore(this@MediaPilotWebService)
-                                    .put(principal.accountId, id, status, position, duration)
+                                    .put(principal.userId, id, status, position, duration)
                             } catch (error: IllegalArgumentException) {
                                 respondApiError(call, HttpStatusCode.BadRequest, "INVALID_PLAYBACK_STATE", error.message ?: "Invalid playback state")
                                 return@put
