@@ -16,37 +16,41 @@ class IndexerCatalogTest {
         override suspend fun search(query: MediaQuery): List<ProviderResult> = emptyList()
     }
 
-    @Test fun categorySelectionDoesNotLeakAcrossGroups() {
+    @Test fun everyLegacyCategoryReturnsTheSameUnifiedPool() {
         val movie = FakeProvider("movie-index", "Movie Index", setOf(MediaType.MOVIE))
         val tv = FakeProvider("tv-index", "TV Index", setOf(MediaType.TV))
         val adult = FakeProvider("adult-index", "Adult Index", setOf(MediaType.MOVIE))
         val catalog = IndexerCatalog(
             listOf(
-                IndexerDescriptor("movie-index", "Movie Index", IndexerCategory.MOVIES, MediaType.MOVIE),
-                IndexerDescriptor("tv-index", "TV Index", IndexerCategory.TV_SHOWS, MediaType.TV),
-                IndexerDescriptor("adult-index", "Adult Index", IndexerCategory.NSFW, MediaType.MOVIE),
+                IndexerDescriptor("movie-index", "Movie Index", IndexerCategory.ALL, MediaType.MOVIE),
+                IndexerDescriptor("tv-index", "TV Index", IndexerCategory.ALL, MediaType.TV),
+                IndexerDescriptor("adult-index", "Adult Index", IndexerCategory.ALL, MediaType.MOVIE),
             ),
             listOf(movie, tv, adult).associateBy { it.id },
         )
-        assertEquals(listOf("movie-index"), catalog.providersFor(IndexerCategory.MOVIES).map { it.id })
-        assertEquals(listOf("tv-index"), catalog.providersFor(IndexerCategory.TV_SHOWS).map { it.id })
-        assertEquals(listOf("adult-index"), catalog.providersFor(IndexerCategory.NSFW).map { it.id })
+        val expected = listOf("movie-index", "tv-index", "adult-index")
+        assertEquals(expected, catalog.providersFor(IndexerCategory.ALL).map { it.id })
+        assertEquals(expected, catalog.providers().map { it.id })
+        assertEquals(3, catalog.descriptors().size)
     }
 
-    @Test fun adultSourcesNeverAppearInNormalMovieGroup() {
-        val adult = FakeProvider("adult-index", "Adult Index", setOf(MediaType.MOVIE))
+    @Test fun duplicateDescriptorsCollapseToOneProvider() {
+        val provider = FakeProvider("shared", "Shared", setOf(MediaType.MOVIE, MediaType.TV))
         val catalog = IndexerCatalog(
-            listOf(IndexerDescriptor("adult-index", "Adult Index", IndexerCategory.NSFW, MediaType.MOVIE)),
-            mapOf(adult.id to adult),
+            listOf(
+                IndexerDescriptor("shared", "Shared", IndexerCategory.ALL, MediaType.MOVIE),
+                IndexerDescriptor("shared", "Shared", IndexerCategory.ALL, MediaType.TV),
+            ),
+            mapOf(provider.id to provider),
         )
-        assertTrue(catalog.providersFor(IndexerCategory.MOVIES).isEmpty())
-        assertEquals(1, catalog.providersFor(IndexerCategory.NSFW).size)
+        assertEquals(1, catalog.providers().size)
+        assertEquals(1, catalog.descriptors().size)
     }
 
-    @Test fun apiCategoryParsingIsExplicit() {
-        assertEquals(IndexerCategory.NSFW, IndexerCategory.fromApi("nsfw"))
-        assertEquals(IndexerCategory.MOVIES, IndexerCategory.fromApi("movie"))
-        assertEquals(IndexerCategory.TV_SHOWS, IndexerCategory.fromApi("tv"))
+    @Test fun legacyApiCategoriesResolveToAll() {
+        listOf("all", "movie", "tv", "nsfw").forEach {
+            assertEquals(IndexerCategory.ALL, IndexerCategory.fromApi(it))
+        }
         assertNull(IndexerCategory.fromApi("unknown"))
     }
 }
