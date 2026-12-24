@@ -1,14 +1,13 @@
 package app.mediapilot.indexer
 
-/** User-facing provider groups; adult sources are isolated from regular searches. */
+/** Single user-facing indexer pool. Media type is a query concern, not a provider group. */
 enum class IndexerCategory {
-    MOVIES, TV_SHOWS, NSFW;
+    ALL;
 
     companion object {
+        /** Legacy API values are accepted for compatibility but resolve to the shared pool. */
         fun fromApi(value: String?): IndexerCategory? = when (value?.lowercase()) {
-            "movie", "movies" -> MOVIES
-            "tv", "tv_show", "tv_shows" -> TV_SHOWS
-            "nsfw" -> NSFW
+            "all", "movie", "movies", "tv", "tv_show", "tv_shows", "nsfw" -> ALL
             else -> null
         }
     }
