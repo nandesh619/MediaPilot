@@ -38,6 +38,7 @@ class RssMonitorWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val monitored = (0 until records.length()).mapNotNull { records.optJSONObject(it) }
             .filter { it.optBoolean("monitored", true) && it.optString("state") !in setOf("download_started", "download_queued") }
         if (monitored.isEmpty()) return Result.success()
+        val claimedIds = mutableSetOf<String>()
         return try {
             val feedTitles = fetchFeedTitles(EZTV_RSS_URL)
             if (feedTitles.isEmpty()) return Result.retry()
@@ -64,6 +65,7 @@ class RssMonitorWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 val best = ranked.firstOrNull { it.languageVerified && !it.result.magnetUri.isNullOrBlank() } ?: continue
                 val id = record.optString("id")
                 if (!MonitorRecordStore.claimForGrab(applicationContext, id, best.result.releaseTitle)) continue
+                claimedIds += id
                 try {
                     ContextCompat.startForegroundService(
                         applicationContext, Intent(applicationContext, MediaPilotTorrentService::class.java)
@@ -105,6 +107,11 @@ class RssMonitorWorker(context: Context, params: WorkerParameters) : CoroutineWo
             prefs.edit().putLong(PREF_LAST_SUCCESS, System.currentTimeMillis()).apply()
             Result.success()
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            claimedIds.forEach { claimedId ->
+                MonitorRecordStore.releaseClaim(
+                    applicationContext, claimedId, "RSS scan interrupted; will retry"
+                )
+            }
             throw cancelled
         } catch (_: Exception) {
             prefs.edit().putLong(PREF_LAST_ERROR, System.currentTimeMillis()).apply()
