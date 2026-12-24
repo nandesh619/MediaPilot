@@ -62,6 +62,20 @@ class MediaPilotWebService : Service() {
                 routing {
                     get("/") { call.respondText(assets.open("mediapilot-web.html").bufferedReader().use { it.readText() }, ContentType.Text.Html) }
 
+                    get("/api/v1/auth/status") {
+                        if (!requireAuthorization(call)) return@get
+                        val store = MediaPilotAccountStore(this@MediaPilotWebService)
+                        try {
+                            call.respondText(
+                                JSONObject().put("api_version", "v1")
+                                    .put("root_enrolled", store.hasRootAccount())
+                                    .put("enrollment_requires_legacy_token", true).toString(),
+                                ContentType.Application.Json
+                            )
+                        } finally {
+                            store.close()
+                        }
+                    }
                     // One-time enrollment is protected by the existing owner-held server token.
                     post("/api/v1/auth/enroll-root") {
                         if (!requireAuthorization(call)) return@post
