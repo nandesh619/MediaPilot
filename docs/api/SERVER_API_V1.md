@@ -32,6 +32,7 @@ Clients should branch on `error.code`, not parse the message. HTTP status codes 
 |---|---|---|
 | GET | `/api/v1/health` | Server and torrent-engine health |
 | GET | `/api/v1/settings` | Read persisted server-wide release defaults |
+| GET | `/api/v1/storage` | Read library and download storage availability |
 | PUT | `/api/v1/settings` | Validate and save server-wide release defaults |
 | GET | `/api/v1/downloads` | Current torrent queue and transfer state |
 | POST | `/api/v1/downloads/{id}/pause` | Pause one torrent |
@@ -48,6 +49,10 @@ Clients should branch on `error.code`, not parse the message. HTTP status codes 
 `GET /api/v1/health`
 
 Returns `service`, `status`, `torrent_engine_started`, `timestamp` and `api_version`.
+
+### Storage
+
+`GET /api/v1/storage` reports whether the selected Android Storage Access Framework library folder is configured and currently readable/writable. The response includes a safe folder display name and state, but never exposes the persisted document URI. It also reports app-private internal download storage usage and available bytes. The endpoint is read-only: changing a torrent payload destination requires a SAF-compatible torrent storage adapter and must not be simulated by accepting a raw filesystem path from a browser.
 
 ### Downloads
 
@@ -106,4 +111,4 @@ Existing discovery endpoints under `/api/*` remain available for the current web
 }
 ```
 
-Resolution must be one of `2160p`, `1080p`, `720p`, `576p`, or `480p`. Audio language must be `English` or `Hindi`. Invalid values return a machine-readable v1 error. Values are stored on the Android host and shared across browser clients. The browser uses them as defaults for per-title release selection; users can still override them for an individual title.
+Resolution must be one of `2160p`, `1080p`, `720p`, `576p`, or `480p`. Audio language must be `English` or `Hindi`. This is the companion-language preference for other foreign-language titles. The release matcher applies title-aware rules: English titles prefer English (English + Hindi ranks highest); Korean titles prefer English or Hindi, with Korean as fallback; South Indian titles prefer original + Hindi, then original; other foreign titles prefer original + the selected companion language. Invalid values return a machine-readable v1 error. Values are stored on the Android host and shared across browser clients. Users can still override resolution and companion language for an individual title.
