@@ -94,3 +94,12 @@ The public GET /api/v1/auth/status endpoint returns only whether a Root account 
 - Wanted-list reads and deletion use the same owner-or-Root rule. Scheduled monitor jobs preserve the requester ID and attach ownership when they later add a torrent.
 - Existing queue entries with no ownership record remain Root-only; they are not automatically assigned to a user.
 - Global pause-all/resume-all and direct magnet injection remain Root-only.
+
+
+## Shared request ownership
+
+- A torrent or wanted monitor can have multiple requesting accounts. Ownership rows are keyed by resource, resource type, and account ID.
+- When the same magnet is requested by another account, the second account is added as an owner instead of silently losing visibility.
+- A Normal or Restricted user removing a shared download/wanted request detaches only their own ownership. The underlying resource continues while another owner remains.
+- Root removal deletes the resource for all owners and clears all ownership rows. The caller must still explicitly choose whether downloaded files are deleted.
+- Schema v1 ownership rows are migrated into the v2 multi-owner table without losing their original owner.
