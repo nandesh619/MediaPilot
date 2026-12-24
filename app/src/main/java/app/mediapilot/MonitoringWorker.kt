@@ -108,6 +108,8 @@ class MonitoringWorker(context: Context, params: WorkerParameters) : CoroutineWo
             updateRecord(prefs, records, id, "waiting", "No suitable release found", attempts)
             schedule(applicationContext, id, retryDelayHours(attempts))
             Result.success()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             val attempts = item.optInt("attempts", 0) + 1
             updateRecord(prefs, records, id, "provider_error", "Search failed; will retry", attempts)
