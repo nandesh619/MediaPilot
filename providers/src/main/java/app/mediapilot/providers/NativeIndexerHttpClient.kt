@@ -30,6 +30,7 @@ class NativeIndexerHttpClient(
         require(connectTimeoutMillis in 1_000..60_000)
         require(readTimeoutMillis in 1_000..60_000)
         require(maxRetries in 0..3)
+        require(cookieScope.isNotBlank()) { "cookieScope must not be blank" }
     }
 
     suspend fun get(url: String, headers: Map<String, String> = emptyMap()): Response =
@@ -94,13 +95,13 @@ class NativeIndexerHttpClient(
                 val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                 val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
                 val result = Response(code, body, connection.headerFields.filterKeys { it != null })
-                if (code !in RETRYABLE_CODES || method != "GET" || attempt >= maxRetries) return@withContext result
+                if (!shouldRetry(method, code, attempt, maxRetries)) return@withContext result
                 val retryAfter = connection.getHeaderField("Retry-After")?.toLongOrNull()?.coerceIn(0, 2)
                 delay((retryAfter ?: (attempt + 1).toLong()) * 500L)
                 attempt++
             } catch (io: IOException) {
                 connection.disconnect()
-                if (method != "GET" || attempt >= maxRetries) throw io
+                if (!shouldRetry(method, null, attempt, maxRetries)) throw io
                 delay((attempt + 1L) * 500L)
                 attempt++
             } finally {
@@ -115,5 +116,9 @@ class NativeIndexerHttpClient(
         private const val DEFAULT_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36 MediaPilot"
         private val RETRYABLE_CODES = setOf(429, 500, 502, 503, 504)
+
+        internal fun shouldRetry(method: String, statusCode: Int?, attempt: Int, maxRetries: Int): Boolean =
+            method == "GET" && attempt < maxRetries &&
+                (statusCode == null || statusCode in RETRYABLE_CODES)
     }
 }
