@@ -8,8 +8,12 @@ import android.content.Intent
 import android.app.PendingIntent
 import android.os.Build
 import android.os.IBinder
+import android.net.Uri
 import androidx.core.app.NotificationCompat
 import app.mediapilot.library.ImportJobStore
+import app.mediapilot.library.CompletedTorrentImportEnqueuer
+import app.mediapilot.library.CompletedImportJobStore
+import app.mediapilot.library.SafStorageAccess
 import app.mediapilot.library.ImportRecoveryCoordinator
 import app.mediapilot.torrent.MediaPilotTorrentEngine
 import app.mediapilot.torrent.TorrentQueueStore
@@ -40,6 +44,9 @@ class MediaPilotTorrentService : Service() {
         foregroundActive = true
         importJobStore = ImportJobStore(this)
         val importRecovery = ImportRecoveryCoordinator(this, importJobStore)
+        val completedImportEnqueuer = CompletedTorrentImportEnqueuer(
+            CompletedImportJobStore { job -> importJobStore.enqueueIfAbsent(job) }
+        )
         val currentEngine = MediaPilotTorrentEngine(
             queueStore = TorrentQueueStore(java.io.File(filesDir, "torrent-queue.properties")),
             resumeStore = app.mediapilot.torrent.TorrentResumeStore(java.io.File(filesDir, "torrent-resume"))
@@ -92,11 +99,32 @@ class MediaPilotTorrentService : Service() {
                             lastResumeSaveAt = now
                         }
                         if (now - lastImportRecoveryAt >= IMPORT_RECOVERY_INTERVAL_MS) {
-                            runCatching { importRecovery.runOnce() }
-                                .onFailure { recoveryFailure ->
-                                    updateNotificationText("Import recovery needs attention: " +
-                                        (recoveryFailure.message ?: recoveryFailure.javaClass.simpleName))
+                            // Do not release a completed torrent until every payload file
+                            // has a durable import journal entry. If storage is not selected
+                            // or is offline, keep the completed torrent and its data intact.
+                            runCatching {
+                                val selectedTree = getSharedPreferences("mediapilot_library", MODE_PRIVATE)
+                                    .getString("library_tree_uri", null)
+                                if (!selectedTree.isNullOrBlank()) {
+                                    val treeUri = Uri.parse(selectedTree)
+                                    if (SafStorageAccess.inspectTree(this@MediaPilotTorrentService, treeUri).isAvailable) {
+                                        currentEngine.snapshots().filter { it.finished }.forEach { snapshot ->
+                                            val completed = currentEngine.completedDownload(snapshot.id) ?: return@forEach
+                                            val queued = completedImportEnqueuer.enqueue(
+                                                completed.id, completed.name, completed.directory, treeUri
+                                            )
+                                            if (queued >= 0) {
+                                                currentEngine.releaseCompletedDownload(completed.id)
+                                                updateNotificationText("Import queued · ${completed.name}")
+                                            }
+                                        }
+                                    }
                                 }
+                                importRecovery.runOnce()
+                            }.onFailure { recoveryFailure ->
+                                updateNotificationText("Import recovery needs attention: " +
+                                    (recoveryFailure.message ?: recoveryFailure.javaClass.simpleName))
+                            }
                             lastImportRecoveryAt = now
                         }
                         delay(MONITOR_INTERVAL_MS)
