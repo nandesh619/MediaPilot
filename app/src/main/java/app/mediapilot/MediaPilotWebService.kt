@@ -315,9 +315,11 @@ class MediaPilotWebService : Service() {
                             return@get
                         }
                         val principal = resolvePrincipal(call) ?: return@get
-                        val adultAllowed = principal.role == MediaPilotRole.ROOT ||
-                            (principal.role == MediaPilotRole.NORMAL_USER && principal.nsfwAllowed)
-                        val includeAdult = adultAllowed && call.request.queryParameters["include_adult"] == "true"
+                        val adultAllowed = MediaPilotAccessPolicy.canAccessMedia(principal, isNsfw = true)
+                        // Root search includes adult results by default. Normal users must
+                        // explicitly request them and still need the per-account permission.
+                        val includeAdult = adultAllowed &&
+                            (principal.role == MediaPilotRole.ROOT || call.request.queryParameters["include_adult"] == "true")
                         proxyTmdb(call, "/search/$type", mapOf("query" to query, "include_adult" to includeAdult.toString()))
                     }
                     get("/api/discover") {
