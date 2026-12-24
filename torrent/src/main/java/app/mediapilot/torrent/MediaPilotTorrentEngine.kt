@@ -159,14 +159,34 @@ class MediaPilotTorrentEngine(
                     throw IllegalStateException("Unable to read the saved torrent queue", failure)
                 }
                 persistedEntries.forEach { entry ->
+                    runCatching { canonicalTorrentId(entry.magnetUri) }.onFailure { failure ->
+                        recordDiagnostic("Queue entry has an invalid torrent identity · ${entry.id} · " +
+                            (failure.message ?: failure.javaClass.simpleName))
+                    }
+                }
+                val canonicalEntries = canonicalTorrentQueueEntries(
+                    persistedEntries,
+                    ::canonicalTorrentId
+                )
+                canonicalEntries.forEach { entry ->
                     try {
-                        val canonicalId = canonicalTorrentId(entry.magnetUri)
-                        if (!entry.id.equals(canonicalId, ignoreCase = true)) {
-                            queueStore.upsert(entry.copy(id = canonicalId))
-                            queueStore.remove(entry.id)
+                        if (persistedEntries.none { it.id.equals(entry.id, true) }) {
+                            queueStore.upsert(entry)
                         }
+                        persistedEntries.filter { old ->
+                            !old.id.equals(entry.id, true) &&
+                                runCatching { canonicalTorrentId(old.magnetUri) == entry.id }.getOrDefault(false)
+                        }.forEach { old -> queueStore.remove(old.id) }
+                    } catch (failure: Exception) {
+                        recordDiagnostic("Queue identity reconciliation failed · ${entry.id} · " +
+                            (failure.message ?: failure.javaClass.simpleName))
+                    }
+                }
+                canonicalEntries.forEach { entry ->
+                    try {
+                        val canonicalId = entry.id
                         val alreadyActive = session.torrentHandles.any {
-                            it.infoHash().toHex().equals(canonicalId, true)
+                            it.isValid && it.infoHash().toHex().equals(canonicalId, true)
                         }
                         if (!alreadyActive) {
                             val directory = File(entry.saveDirectory)
@@ -219,55 +239,31 @@ class MediaPilotTorrentEngine(
         sessionMutex.withLock {
             check(started) { "Torrent engine is not started" }
             require(magnetUri.startsWith("magnet:?", ignoreCase = true)) { "Invalid magnet URI" }
-            val torrentId = canonicalTorrentId(magnetUri)
 
-            // Make addMagnet idempotent. A repeated UI tap or retry must not create
-            // a second native handle or overwrite the user's original save location.
-            val existing = queueStore.load().firstOrNull { it.id.equals(torrentId, true) }
-            if (existing != null) {
-                val alreadyActive = session.torrentHandles.any {
-                    it.isValid && it.infoHash().toHex().equals(torrentId, true)
-                }
-                if (!alreadyActive) {
-                    val directory = File(existing.saveDirectory)
-                    if (!directory.exists() && !directory.mkdirs()) {
-                        error("Unable to restore download directory: $directory")
+            // Registration policy checks both canonical queue identity and active handles.
+            TorrentQueueRegistration(
+                canonicalId = ::canonicalTorrentId,
+                load = queueStore::load,
+                upsert = queueStore::upsert,
+                remove = queueStore::remove,
+                isActive = { id ->
+                    session.torrentHandles.any {
+                        it.isValid && it.infoHash().toHex().equals(id, true)
                     }
-                    session.download(existing.magnetUri, directory, TorrentFlags.AUTO_MANAGED)
+                },
+                activate = { entry ->
+                    try {
+                        session.download(entry.magnetUri, File(entry.saveDirectory), TorrentFlags.AUTO_MANAGED)
+                    } catch (failure: Exception) {
+                        recordDiagnostic("Torrent activation deferred · ${entry.id} · " +
+                            (failure.message ?: failure.javaClass.simpleName))
+                        throw IllegalStateException(
+                            "Torrent saved in queue but could not start yet; it will retry after service restart",
+                            failure
+                        )
+                    }
                 }
-                return@withLock torrentId
-            }
-
-            val torrentDirectory = File(saveDirectory, torrentId)
-            if (!torrentDirectory.exists() && !torrentDirectory.mkdirs()) {
-                error("Unable to create download directory: $torrentDirectory")
-            }
-            require(torrentDirectory.isDirectory) { "Download path is not a directory" }
-
-            val entry = TorrentQueueEntry(
-                id = torrentId,
-                magnetUri = magnetUri,
-                saveDirectory = torrentDirectory.absolutePath,
-                paused = false
-            )
-
-            // Commit the durable intent before touching libtorrent. If the process
-            // dies between these operations, start() will reconstruct the handle
-            // from this queue record. If native activation fails, keep the record:
-            // it remains retryable on the next service restart rather than losing
-            // the user's requested download.
-            queueStore.upsert(entry)
-            try {
-                session.download(magnetUri, torrentDirectory, TorrentFlags.AUTO_MANAGED)
-            } catch (failure: Exception) {
-                recordDiagnostic("Torrent activation deferred · $torrentId · " +
-                    (failure.message ?: failure.javaClass.simpleName))
-                throw IllegalStateException(
-                    "Torrent saved in queue but could not start yet; it will retry after service restart",
-                    failure
-                )
-            }
-            torrentId
+            ).register(magnetUri, saveDirectory)
         }
     }
 
