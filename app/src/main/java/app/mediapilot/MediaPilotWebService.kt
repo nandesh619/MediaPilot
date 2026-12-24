@@ -226,6 +226,45 @@ class MediaPilotWebService : Service() {
                             store.close()
                         }
                     }
+                    delete("/api/v1/admin/users/{id}") {
+                        val session = requireRootSession(call) ?: return@delete
+                        val id = call.parameters["id"].orEmpty()
+                        if (id.isBlank()) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_USER_ID", "A user id is required")
+                            return@delete
+                        }
+                        if (id == session.account.id) {
+                            respondApiError(call, HttpStatusCode.Conflict, "CANNOT_DELETE_SELF", "You cannot delete the account you are currently using")
+                            return@delete
+                        }
+                        val store = MediaPilotAccountStore(this@MediaPilotWebService)
+                        val ownership = MediaPilotResourceOwnershipStore(this@MediaPilotWebService)
+                        try {
+                            val target = store.getAccount(id)
+                            if (target == null) {
+                                respondApiError(call, HttpStatusCode.NotFound, "USER_NOT_FOUND", "Account does not exist")
+                                return@delete
+                            }
+                            if (target.role == MediaPilotRole.ROOT) {
+                                respondApiError(call, HttpStatusCode.Conflict, "ROOT_DELETE_FORBIDDEN", "Root accounts cannot be deleted through user management")
+                                return@delete
+                            }
+                            ownership.withResourceLock {
+                                ownership.removeAllForOwnerLocked(id)
+                                check(store.deleteUserAccount(id)) { "Account could not be deleted." }
+                            }
+                            call.respondText(
+                                JSONObject().put("api_version", "v1").put("status", "deleted").put("user_id", id)
+                                    .put("ownership_detached", true).toString(),
+                                ContentType.Application.Json
+                            )
+                        } catch (error: Exception) {
+                            respondApiError(call, HttpStatusCode.InternalServerError, "USER_DELETE_FAILED", error.message ?: "Could not delete user")
+                        } finally {
+                            ownership.close()
+                            store.close()
+                        }
+                    }
                     patch("/api/v1/admin/users/{id}/access") {
                         val session = requireRootSession(call) ?: return@patch
                         val id = call.parameters["id"].orEmpty()
@@ -276,9 +315,11 @@ class MediaPilotWebService : Service() {
                             return@get
                         }
                         val principal = resolvePrincipal(call) ?: return@get
-                        val adultAllowed = principal.role == MediaPilotRole.ROOT ||
-                            (principal.role == MediaPilotRole.NORMAL_USER && principal.nsfwAllowed)
-                        val includeAdult = adultAllowed && call.request.queryParameters["include_adult"] == "true"
+                        val adultAllowed = MediaPilotAccessPolicy.canAccessMedia(principal, isNsfw = true)
+                        // Root search includes adult results by default. Normal users must
+                        // explicitly request them and still need the per-account permission.
+                        val includeAdult = adultAllowed &&
+                            (principal.role == MediaPilotRole.ROOT || call.request.queryParameters["include_adult"] == "true")
                         proxyTmdb(call, "/search/$type", mapOf("query" to query, "include_adult" to includeAdult.toString()))
                     }
                     get("/api/discover") {

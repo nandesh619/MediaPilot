@@ -193,6 +193,23 @@ class MediaPilotAccountStore(context: Context) :
         }
     }
 
+    /** Permanently delete a non-Root account and revoke its sessions atomically. */
+    @Synchronized
+    fun deleteUserAccount(accountId: String): Boolean {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val account = getAccount(accountId) ?: return false
+            require(account.role != MediaPilotRole.ROOT) { "Root accounts cannot be deleted here." }
+            db.delete("sessions", "account_id = ?", arrayOf(accountId))
+            val deleted = db.delete("accounts", "id = ? AND role != ?", arrayOf(accountId, MediaPilotRole.ROOT.name)) == 1
+            db.setTransactionSuccessful()
+            return deleted
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun getAccount(id: String): MediaPilotAccount? =
         readableDatabase.query("accounts", null, "id = ?", arrayOf(id), null, null, null)
             .use { if (it.moveToFirst()) it.toAccount() else null }

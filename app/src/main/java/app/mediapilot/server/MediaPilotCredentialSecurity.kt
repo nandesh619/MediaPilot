@@ -19,7 +19,7 @@ object MediaPilotCredentialSecurity {
     data class PasswordDigest(val algorithm: String, val iterations: Int, val salt: String, val hash: String)
 
     fun hashPassword(password: CharArray): PasswordDigest {
-        require(password.size >= 12) { "Password must contain at least 12 characters." }
+        require(password.size >= 4) { "Password must contain at least 4 characters." }
         val salt = ByteArray(PASSWORD_SALT_BYTES).also(random::nextBytes)
         val hash = derive(password, salt, PASSWORD_ITERATIONS)
         return PasswordDigest("PBKDF2WithHmacSHA256", PASSWORD_ITERATIONS,

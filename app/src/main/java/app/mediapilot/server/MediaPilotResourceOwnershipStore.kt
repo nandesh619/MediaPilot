@@ -106,6 +106,12 @@ class MediaPilotResourceOwnershipStore(context: Context) :
             arrayOf(resourceId, type.name, ownerId)
         ) > 0
 
+    /** Remove every ownership row for one deleted account without deleting resources. */
+    fun removeAllForOwnerLocked(ownerId: String): Int {
+        require(ownerId.isNotBlank())
+        return writableDatabase.delete("resource_ownership", "owner_id = ?", arrayOf(ownerId))
+    }
+
     /** Remove all ownership rows, for a Root-level resource deletion. */
     fun remove(resourceId: String, type: OwnedResourceType): Boolean = runBlocking {
         withResourceLock { removeLocked(resourceId, type) }

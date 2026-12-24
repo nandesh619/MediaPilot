@@ -25,10 +25,15 @@ class MediaPilotCredentialSecurityTest {
         assertNotEquals(first, MediaPilotCredentialSecurity.fingerprintSessionToken(first))
     }
 
-    @Test fun rejectsWeakPasswordsAndUnknownDigestAlgorithms() {
+    @Test fun acceptsFourCharacterPasswordsAndRejectsShorterPasswords() {
+        val digest = MediaPilotCredentialSecurity.hashPassword("abcd".toCharArray())
+        assertTrue(MediaPilotCredentialSecurity.verifyPassword("abcd".toCharArray(), digest))
         assertThrows(IllegalArgumentException::class.java) {
-            MediaPilotCredentialSecurity.hashPassword("short".toCharArray())
+            MediaPilotCredentialSecurity.hashPassword("abc".toCharArray())
         }
+    }
+
+    @Test fun rejectsUnknownDigestAlgorithms() {
         val digest = MediaPilotCredentialSecurity.hashPassword("Correct Horse Battery Staple!".toCharArray())
         assertFalse(MediaPilotCredentialSecurity.verifyPassword(
             "Correct Horse Battery Staple!".toCharArray(), digest.copy(algorithm = "plain-text")))
