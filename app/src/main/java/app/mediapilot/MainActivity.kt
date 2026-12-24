@@ -355,10 +355,36 @@ private fun MediaPilotApp(
                 onStopWeb = { onStopWeb(); webRunning = false },
                 onApiKeyChange = { apiKey = it },
                 onSaveApiKey = onSaveApiKey,
+                nsfwPasswordConfigured = nsfwPasswordConfigured,
+                onSaveNsfwPassword = { password ->
+                    val salt = NsfwPassword.createSalt()
+                    nsfwPrefs.edit().putString("password_salt", salt)
+                        .putString("password_hash", NsfwPassword.hash(password, salt)).apply()
+                },
                 modifier = Modifier.padding(innerPadding)
             )
         }
     }
+    if (showNsfwPassword) AlertDialog(
+        onDismissRequest = { showNsfwPassword = false; nsfwPasswordEntry = "" },
+        title = { Text("Unlock NSFW") },
+        text = {
+            Column {
+                OutlinedTextField(value = nsfwPasswordEntry, onValueChange = { nsfwPasswordEntry = it; nsfwPasswordError = null },
+                    singleLine = true, label = { Text("Password") },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                nsfwPasswordError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = { TextButton(onClick = {
+            val salt = nsfwPrefs.getString("password_salt", "").orEmpty()
+            val expected = nsfwPrefs.getString("password_hash", "").orEmpty()
+            if (NsfwPassword.verify(nsfwPasswordEntry, salt, expected)) {
+                nsfwUnlocked = true; selectedTab = 3; showNsfwPassword = false; nsfwPasswordEntry = ""
+            } else nsfwPasswordError = "Incorrect password"
+        }) { Text("Unlock") } },
+        dismissButton = { TextButton(onClick = { showNsfwPassword = false; nsfwPasswordEntry = "" }) { Text("Cancel") } }
+    )
 }
 
 
