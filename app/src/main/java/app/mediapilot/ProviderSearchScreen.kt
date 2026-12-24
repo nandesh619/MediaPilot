@@ -11,6 +11,8 @@ import app.mediapilot.providers.*
 import app.mediapilot.providers.MediaType as ProviderMediaType
 import app.mediapilot.tmdb.TmdbTitle
 import app.mediapilot.tmdb.TmdbMediaType
+import app.mediapilot.indexer.IndexerCatalog
+import app.mediapilot.indexer.IndexerCategory
 import kotlinx.coroutines.launch
 
 private val resolutions = listOf("2160p", "1080p", "720p", "576p", "480p")
@@ -24,7 +26,10 @@ fun ProviderSearchScreen(
     onProviderStatusesChange: (List<String>) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val providers = remember { listOf(YtsApiProvider(), KnabenApiProvider(), PirateBayApiProvider()) + PublicHtmlProviders.providers() }
+    val providers = remember(title.isNsfwSearch) {
+        if (title.isNsfwSearch) IndexerCatalog.builtIn().providersFor(IndexerCategory.NSFW)
+        else listOf(YtsApiProvider(), KnabenApiProvider(), PirateBayApiProvider()) + PublicHtmlProviders.providers()
+    }
     val coordinator = remember { ProviderSearchCoordinator(providers) }
     val results = remember { mutableStateListOf<ProviderResult>() }
     val statuses = remember { mutableStateListOf<String>() }
