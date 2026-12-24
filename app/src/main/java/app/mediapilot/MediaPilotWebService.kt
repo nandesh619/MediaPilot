@@ -30,6 +30,8 @@ import app.mediapilot.server.MediaPilotAccount
 import app.mediapilot.server.MediaPilotAccountStore
 import app.mediapilot.server.MediaPilotRole
 import app.mediapilot.server.MediaPilotSession
+import app.mediapilot.server.MediaPilotPrincipal
+import app.mediapilot.library.NsfwClassification
 import app.mediapilot.server.MediaPilotAccessPolicy
 import androidx.documentfile.provider.DocumentFile
 import android.net.Uri
@@ -995,10 +997,27 @@ class MediaPilotWebService : Service() {
         )
     }
 
+    /**
+     * All protected routes accept an account Bearer session. The legacy shared
+     * token remains a temporary owner credential for existing clients and is
+     * treated as Root; remove this compatibility path before multi-user rollout.
+     */
+    private fun resolvePrincipal(call: ApplicationCall): MediaPilotPrincipal? {
+        val token = bearerToken(call)
+        if (token != null) {
+            val store = MediaPilotAccountStore(this)
+            return try { store.resolveSession(token)?.account?.principal() } finally { store.close() }
+        }
+        if (authorized(call.request.headers["X-MediaPilot-Token"])) {
+            return MediaPilotPrincipal("legacy-owner", MediaPilotRole.ROOT, nsfwAllowed = true)
+        }
+        return null
+    }
+
     private suspend fun requireAuthorization(call: ApplicationCall): Boolean {
-        if (authorized(call.request.headers["X-MediaPilot-Token"])) return true
+        if (resolvePrincipal(call) != null) return true
         if (call.request.path().startsWith("/api/v1/")) {
-            respondApiError(call, HttpStatusCode.Unauthorized, "UNAUTHORIZED", "A valid MediaPilot access token is required")
+            respondApiError(call, HttpStatusCode.Unauthorized, "UNAUTHORIZED", "A valid Bearer session or legacy owner token is required")
         } else {
             call.respond(HttpStatusCode.Unauthorized, "Unauthorized")
         }
