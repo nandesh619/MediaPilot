@@ -1,0 +1,68 @@
+package app.mediapilot.server
+
+import android.content.Context
+import org.json.JSONObject
+import java.security.MessageDigest
+
+enum class MediaPilotPlaybackStatus { PLAYING, PAUSED, STOPPED }
+
+data class MediaPilotPlaybackState(
+    val mediaId: String,
+    val status: MediaPilotPlaybackStatus,
+    val positionMs: Long,
+    val durationMs: Long,
+    val updatedAt: Long
+)
+
+/** Per-account durable playback position, keyed by a one-way account/media digest. */
+class MediaPilotPlaybackStateStore(context: Context) {
+    private val preferences = context.applicationContext
+        .getSharedPreferences("mediapilot_playback_state", Context.MODE_PRIVATE)
+
+    fun get(accountId: String, mediaId: String): MediaPilotPlaybackState? {
+        val raw = preferences.getString(key(accountId, mediaId), null) ?: return null
+        return runCatching {
+            val json = JSONObject(raw)
+            MediaPilotPlaybackState(
+                mediaId = json.getString("media_id"),
+                status = MediaPilotPlaybackStatus.valueOf(json.getString("status")),
+                positionMs = json.getLong("position_ms"),
+                durationMs = json.getLong("duration_ms"),
+                updatedAt = json.getLong("updated_at")
+            )
+        }.getOrNull()
+    }
+
+    fun put(
+        accountId: String,
+        mediaId: String,
+        status: MediaPilotPlaybackStatus,
+        positionMs: Long,
+        durationMs: Long,
+        now: Long = System.currentTimeMillis()
+    ): MediaPilotPlaybackState {
+        require(accountId.isNotBlank()) { "Account id is required." }
+        require(mediaId.isNotBlank() && mediaId.length <= 128) { "A valid media id is required." }
+        require(positionMs >= 0L && durationMs >= 0L && positionMs <= durationMs) {
+            "Playback position must be between zero and duration."
+        }
+        val state = MediaPilotPlaybackState(mediaId, status, positionMs, durationMs, now)
+        val json = JSONObject()
+            .put("media_id", mediaId)
+            .put("status", status.name)
+            .put("position_ms", positionMs)
+            .put("duration_ms", durationMs)
+            .put("updated_at", now)
+        check(preferences.edit().putString(key(accountId, mediaId), json.toString()).commit()) {
+            "Playback state could not be saved."
+        }
+        return state
+    }
+
+    private fun key(accountId: String, mediaId: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("$accountId:$mediaId".toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return "state_$digest"
+    }
+}
