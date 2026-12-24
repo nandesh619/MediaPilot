@@ -27,9 +27,9 @@ data class SafMoveResult(
  * Caller must verify torrent completion and stop/release its handle first.
  * The source is deleted only after destination SHA-256 verification and finalization.
  */
-class SafMediaFileMover(private val context: Context) {
+class SafMediaFileMover(private val context: Context) : ImportFileMover {
     private val resolver = context.contentResolver
-    suspend fun moveVerified(
+    override suspend fun moveVerified(
         sourceFile: File,
         destinationTreeUri: Uri,
         relativePath: String
