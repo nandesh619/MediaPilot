@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import app.mediapilot.server.MediaPilotAccount
 import app.mediapilot.server.MediaPilotAccountStore
 import app.mediapilot.server.MediaPilotRole
+import app.mediapilot.server.MediaPilotNativeSessionStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,6 +58,8 @@ internal fun AccountsScreen(modifier: Modifier = Modifier) {
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
 
+    val sessionStore = remember(context) { MediaPilotNativeSessionStore(context) }
+
     suspend fun refresh(context: Context) {
         val result = withContext(Dispatchers.IO) {
             val store = MediaPilotAccountStore(context)
@@ -67,7 +70,17 @@ internal fun AccountsScreen(modifier: Modifier = Modifier) {
     }
 
     androidx.compose.runtime.LaunchedEffect(Unit) {
-        try { refresh(context) } catch (e: Exception) {
+        try {
+            refresh(context)
+            val token = withContext(Dispatchers.IO) { sessionStore.read() }
+            if (token != null) {
+                val restored = withContext(Dispatchers.IO) {
+                    val store = MediaPilotAccountStore(context)
+                    try { store.resolveSession(token)?.account } finally { store.close() }
+                }
+                if (restored != null) currentAccount = restored else withContext(Dispatchers.IO) { sessionStore.clear() }
+            }
+        } catch (e: Exception) {
             message = e.message ?: "Could not load account status."
         }
     }
@@ -107,7 +120,12 @@ internal fun AccountsScreen(modifier: Modifier = Modifier) {
                             try {
                                 val created = withContext(Dispatchers.IO) {
                                     val store = MediaPilotAccountStore(context)
-                                    try { store.enrollInitialRoot(username, displayName, secret) } finally { store.close(); secret.fill('\u0000') }
+                                    try {
+                                        val account = store.enrollInitialRoot(username, displayName, secret)
+                                        val (_, token) = store.createSession(account.id)
+                                        sessionStore.save(token)
+                                        account
+                                    } finally { store.close(); secret.fill('\u0000') }
                                 }
                                 currentAccount = created
                                 password = ""
@@ -134,15 +152,21 @@ internal fun AccountsScreen(modifier: Modifier = Modifier) {
                             try {
                                 val account = withContext(Dispatchers.IO) {
                                     val store = MediaPilotAccountStore(context)
-                                    try { store.authenticate(username, secret) } finally { store.close(); secret.fill('\u0000') }
+                                    try {
+                                        val account = store.authenticate(username, secret)
+                                        if (account != null) {
+                                            val (_, token) = store.createSession(account.id)
+                                            sessionStore.save(token)
+                                        }
+                                        account
+                                    } finally { store.close(); secret.fill('\u0000') }
                                 }
                                 if (account == null) message = "Username or password is incorrect, or the account is disabled."
-                                else if (account.role != MediaPilotRole.ROOT) message = "Signed-in account is not Root. Root privileges are required here."
                                 else {
                                     currentAccount = account
                                     password = ""
                                     refresh(context)
-                                    message = "Signed in as Root."
+                                    message = "Signed in as " + account.role.name.replace('_', ' ') + "."
                                 }
                             } catch (e: Exception) { message = e.message ?: "Sign-in failed." }
                             finally { busy = false }
@@ -156,8 +180,28 @@ internal fun AccountsScreen(modifier: Modifier = Modifier) {
                     Text("Signed in: ${currentAccount?.displayName}", fontWeight = FontWeight.SemiBold)
                     Text("Root administrator", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
-                TextButton(onClick = { currentAccount = null; accounts = emptyList(); message = "Signed out." }) { Text("Sign out") }
+                TextButton(onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                sessionStore.read()?.let { token ->
+                                    val store = MediaPilotAccountStore(context)
+                                    try { store.revokeSession(token) } finally { store.close() }
+                                }
+                                sessionStore.clear()
+                            }
+                            currentAccount = null
+                            accounts = emptyList()
+                            message = "Signed out."
+                        } catch (e: Exception) { message = e.message ?: "Could not sign out." }
+                        finally { busy = false }
+                    }
+                }) { Text("Sign out") }
             }
+            if (currentAccount?.role != MediaPilotRole.ROOT) {
+                Text("Your account is active. User and server administration are available only to Root.", style = MaterialTheme.typography.bodyMedium)
+            } else {
             Text("Create user", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(newUsername, { newUsername = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Username") })
             OutlinedTextField(newDisplayName, { newDisplayName = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Display name") })
@@ -250,6 +294,7 @@ internal fun AccountsScreen(modifier: Modifier = Modifier) {
                         }
                     }
                 }
+            }
             }
         }
         message?.let {
