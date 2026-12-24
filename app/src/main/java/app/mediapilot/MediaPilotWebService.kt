@@ -122,14 +122,24 @@ class MediaPilotWebService : Service() {
                             respondApiError(call, HttpStatusCode.BadRequest, "INVALID_BODY", "A valid JSON body is required")
                             return@post
                         }
+                        val peer = call.request.origin.remoteHost.ifBlank { "unknown-peer" }
+                        val limiter = MediaPilotLoginRateLimiter.processWide
+                        val retryAfter = limiter.retryAfterMillis(peer)
+                        if (retryAfter != null) {
+                            call.response.headers.append(HttpHeaders.RetryAfter, ((retryAfter + 999) / 1000).toString())
+                            respondApiError(call, HttpStatusCode.TooManyRequests, "LOGIN_RATE_LIMITED", "Too many failed sign-in attempts. Try again later.")
+                            return@post
+                        }
                         val password = body.optString("password").toCharArray()
                         val store = MediaPilotAccountStore(this@MediaPilotWebService)
                         try {
                             val account = store.authenticate(body.optString("username"), password)
                             if (account == null) {
+                                limiter.recordFailure(peer)
                                 respondApiError(call, HttpStatusCode.Unauthorized, "INVALID_CREDENTIALS", "Username or password is incorrect")
                                 return@post
                             }
+                            limiter.recordSuccess(peer)
                             val (session, token) = store.createSession(account.id)
                             call.respondText(
                                 JSONObject().put("api_version", "v1").put("token", token)
