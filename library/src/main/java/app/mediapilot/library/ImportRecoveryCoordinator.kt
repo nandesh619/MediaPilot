@@ -14,10 +14,34 @@ import java.io.File
  * a previous run may have completed a rename or source cleanup before its journal
  * update. Those jobs must be reconciled explicitly rather than blindly replayed.
  */
+interface ImportJobRepository {
+    fun listRecoverable(): List<ImportJob>
+    fun get(id: String): ImportJob?
+    fun transition(
+        id: String,
+        expected: ImportJobState,
+        next: ImportJobState,
+        lastError: String? = null,
+        destinationUri: String? = null
+    ): Boolean
+    fun incrementAttemptAndRetry(id: String, expected: ImportJobState): Boolean
+}
+
+fun interface ImportStorageInspector {
+    fun inspect(treeUri: Uri): SafStorageStatus
+}
+
+interface ImportFileMover {
+    suspend fun moveVerified(sourceFile: File, destinationTreeUri: Uri, relativePath: String): SafMoveResult
+}
+
 class ImportRecoveryCoordinator(
     private val context: Context,
-    private val store: ImportJobStore,
-    private val mover: SafMediaFileMover = SafMediaFileMover(context)
+    private val store: ImportJobRepository,
+    private val mover: ImportFileMover = SafMediaFileMover(context),
+    private val storageInspector: ImportStorageInspector = ImportStorageInspector { uri ->
+        SafStorageAccess.inspectTree(context, uri)
+    }
 ) {
     private val runMutex = Mutex()
 
@@ -33,9 +57,7 @@ class ImportRecoveryCoordinator(
                 ImportJobState.QUEUED,
                 ImportJobState.RETRY_PENDING,
                 ImportJobState.NEEDS_STORAGE -> {
-                    val status = SafStorageAccess.inspectTree(
-                        context, Uri.parse(job.destinationTreeUri)
-                    )
+                    val status = storageInspector.inspect(Uri.parse(job.destinationTreeUri))
                     if (!status.isAvailable) {
                         if (job.state != ImportJobState.NEEDS_STORAGE) {
                             store.transition(
