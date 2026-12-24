@@ -19,6 +19,13 @@ sealed interface MediaRangeResult {
     data object Unsatisfiable : MediaRangeResult
 }
 
+data class MediaStreamResponsePlan(
+    val statusCode: Int,
+    val contentLength: Long,
+    val contentRange: String?,
+    val range: MediaByteRange?
+)
+
 /**
  * Resolves one bytes range. Multiple ranges are deliberately rejected for now;
  * callers should return 416 rather than accidentally serving the wrong segment.
@@ -47,7 +54,7 @@ object MediaByteRangeParser {
             val suffixLength = last.toLongOrNull()
                 ?: return MediaRangeResult.Unsatisfiable
             if (suffixLength <= 0L) return MediaRangeResult.Unsatisfiable
-            val start = (representationLength - suffixLength.coerceAtMost(representationLength))
+            val start = representationLength - suffixLength.coerceAtMost(representationLength)
             return MediaRangeResult.Partial(MediaByteRange(start, representationLength - 1L))
         }
 
@@ -62,5 +69,29 @@ object MediaByteRangeParser {
         return MediaRangeResult.Partial(
             MediaByteRange(start, requestedEnd.coerceAtMost(representationLength - 1L))
         )
+    }
+
+    /** Produces the exact status and byte headers used by the HTTP streaming route. */
+    fun responsePlan(header: String?, representationLength: Long): MediaStreamResponsePlan {
+        return when (val parsed = parse(header, representationLength)) {
+            MediaRangeResult.FullResponse -> MediaStreamResponsePlan(
+                statusCode = 200,
+                contentLength = representationLength,
+                contentRange = null,
+                range = null
+            )
+            is MediaRangeResult.Partial -> MediaStreamResponsePlan(
+                statusCode = 206,
+                contentLength = parsed.range.length,
+                contentRange = "bytes ${parsed.range.start}-${parsed.range.endInclusive}/$representationLength",
+                range = parsed.range
+            )
+            MediaRangeResult.Unsatisfiable -> MediaStreamResponsePlan(
+                statusCode = 416,
+                contentLength = 0L,
+                contentRange = "bytes */$representationLength",
+                range = null
+            )
+        }
     }
 }
