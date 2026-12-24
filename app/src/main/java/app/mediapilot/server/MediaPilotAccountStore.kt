@@ -65,10 +65,11 @@ class MediaPilotAccountStore(context: Context) :
         }
         require(displayName.isNotBlank()) { "Display name is required." }
         require(role != MediaPilotRole.ROOT || !nsfwAllowed) { "Root NSFW access is implicit." }
+        val effectiveNsfwAllowed = role == MediaPilotRole.NORMAL_USER && nsfwAllowed
         val digest = MediaPilotCredentialSecurity.hashPassword(password)
         val now = System.currentTimeMillis()
         val account = MediaPilotAccount(UUID.randomUUID().toString(), normalized, displayName.trim(),
-            role, nsfwAllowed, true, now, now)
+            role, effectiveNsfwAllowed, true, now, now)
         val values = ContentValues().apply {
             put("id", account.id); put("username", account.username); put("display_name", account.displayName)
             put("role", account.role.name); put("nsfw_allowed", if (account.nsfwAllowed) 1 else 0)
