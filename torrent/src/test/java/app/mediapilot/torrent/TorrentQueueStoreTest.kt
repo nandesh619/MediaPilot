@@ -76,6 +76,39 @@ class TorrentQueueStoreTest {
         assertFalse(temp.exists())
     }
 
+    @Test fun upsertTreatsTorrentIdsCaseInsensitively() {
+        val file = File(temporaryFolder.root, "queue.properties")
+        val store = TorrentQueueStore(file)
+        store.upsert(TorrentQueueEntry("AbC123", "magnet:?xt=urn:btih:abc123", "/downloads/old", false, 1L))
+
+        store.upsert(TorrentQueueEntry("abc123", "magnet:?xt=urn:btih:abc123", "/downloads/new", true, 2L))
+
+        val entries = TorrentQueueStore(file).load()
+        assertEquals(1, entries.size)
+        assertEquals("abc123", entries.single().id)
+        assertEquals("/downloads/new", entries.single().saveDirectory)
+        assertTrue(entries.single().paused)
+    }
+
+    @Test fun failedQueueWritePreservesPreviouslyCommittedEntry() {
+        val file = File(temporaryFolder.root, "queue.properties")
+        val store = TorrentQueueStore(file)
+        val original = TorrentQueueEntry("original", "magnet:?xt=urn:btih:original", "/downloads/original")
+        store.upsert(original)
+
+        // Prevent creation of the temporary file. The committed queue must remain untouched.
+        val tempAsDirectory = File(temporaryFolder.root, "queue.properties.tmp")
+        assertTrue(tempAsDirectory.mkdir())
+        try {
+            store.upsert(TorrentQueueEntry("new", "magnet:?xt=urn:btih:new", "/downloads/new"))
+            fail("Expected the queue write to fail")
+        } catch (expected: java.io.IOException) {
+            // Expected: the write could not open the temporary path as a file.
+        }
+
+        assertEquals(listOf(original), TorrentQueueStore(file).load())
+    }
+
     @Test fun missingFileLoadsAsEmptyQueue() {
         assertTrue(TorrentQueueStore(File(temporaryFolder.root, "missing.properties")).load().isEmpty())
     }
