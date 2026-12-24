@@ -183,7 +183,8 @@ class MediaPilotTorrentService : Service() {
                 val results = client.search(apiKey, parsed.title, mediaType)
                 val episodes = if (mediaType == TmdbMediaType.TV && parsed.kind == app.mediapilot.library.ParsedMediaKind.EPISODE) {
                     val series = app.mediapilot.library.MediaIdentityResolver.resolve(parsed, results).selected
-                    if (series != null && parsed.season != null) client.getSeasonEpisodes(apiKey, series.tmdbId, parsed.season) else emptyList()
+                    val seasonNumber = parsed.season
+                    if (series != null && seasonNumber != null) client.getSeasonEpisodes(apiKey, series.tmdbId, seasonNumber) else emptyList()
                 } else emptyList()
                 val plan = MediaImportPlanner.plan(job.relativePath, parsed, results, episodes)
                 if (plan.status == MediaImportPlanStatus.READY) importJobStore.updateQueuedRelativePath(job.id, plan.relativePath)
