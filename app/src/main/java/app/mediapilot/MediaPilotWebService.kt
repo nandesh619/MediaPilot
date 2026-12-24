@@ -65,11 +65,15 @@ class MediaPilotWebService : Service() {
                         if (!requireAuthorization(call)) return@get
                         val query = call.request.queryParameters["q"].orEmpty().trim()
                         val type = call.request.queryParameters["type"].orEmpty()
-                        if (query.isBlank() || type !in listOf("movie", "tv")) {
-                            call.respond(HttpStatusCode.BadRequest, "Provide q and type=movie or tv")
+                        if (query.isBlank() || type !in listOf("movie", "tv", "nsfw")) {
+                            call.respond(HttpStatusCode.BadRequest, "Provide q and type=movie, tv or nsfw")
                             return@get
                         }
-                        proxyTmdb(call, "/search/$type", mapOf("query" to query, "include_adult" to (call.request.queryParameters["include_adult"] == "true").toString()))
+                        // NSFW discovery searches TMDB movies with adult results enabled.
+                        // TMDB has no /search/nsfw endpoint; details still use the movie route.
+                        val searchType = if (type == "nsfw") "movie" else type
+                        val includeAdult = type == "nsfw" || call.request.queryParameters["include_adult"] == "true"
+                        proxyTmdb(call, "/search/$searchType", mapOf("query" to query, "include_adult" to includeAdult.toString()))
                     }
                     get("/api/discover") {
                         if (!requireAuthorization(call)) return@get
@@ -673,7 +677,7 @@ async function refreshDashboard(){try{const [health,queue,diag]=await Promise.al
 $('#refreshDownloads').addEventListener('click',refreshDashboard);$('#pauseAll').addEventListener('click',async()=>{try{await apiV1('/downloads/pause-all',{method:'POST'});await refreshDashboard()}catch(e){status.textContent=e.message}});$('#resumeAll').addEventListener('click',async()=>{try{await apiV1('/downloads/resume-all',{method:'POST'});await refreshDashboard()}catch(e){status.textContent=e.message}});
 function titleName(x,type){return x.title||x.name||(type==='movie'?'Untitled movie':'Untitled show')}
 function posterCard(x,type){const b=document.createElement('button');b.className='poster';const img=document.createElement('img');img.loading='lazy';img.alt='';img.src=x.poster_path?'https://image.tmdb.org/t/p/w500'+x.poster_path:(x.poster||'');const name=document.createElement('span');name.className='name';name.textContent=titleName(x,type);const meta=document.createElement('span');meta.className='meta';const date=x.release_date||x.first_air_date||x.year||'';meta.textContent=[date.slice(0,4),x.vote_average?'★ '+Number(x.vote_average).toFixed(1):''].filter(Boolean).join(' · ');b.append(img,name,meta);b.addEventListener('click',()=>showDetails(x.id,type));return b}
-function renderGrid(node,items,type){node.replaceChildren();items=items.filter(x=>type==='nsfw'?x.adult:!x.adult);if(!items.length){node.innerHTML='<div class="empty">No titles found.</div>';return}items.forEach(x=>node.append(posterCard(x,type)))}
+function renderGrid(node,items,type){node.replaceChildren();items=items.filter(x=>type==='nsfw'?x.adult:!x.adult);if(!items.length){node.innerHTML='<div class="empty">No titles found.</div>';return}items.forEach(x=>node.append(posterCard(x,type==='nsfw'?'movie':type)))}
 async function loadTrending(type,node){try{const data=await api('/api/trending?type='+type);renderGrid(node,data.results||[],type)}catch(e){status.textContent=e.message}}
 async function loadDiscover(){
  const type=$('#filterType').value;
