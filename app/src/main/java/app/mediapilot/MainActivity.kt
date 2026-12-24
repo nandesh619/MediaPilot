@@ -174,6 +174,12 @@ private fun MediaPilotApp(
     }
     val downloadRoot = remember { java.io.File(context.filesDir, "downloads") }
     var selectedTab by remember { mutableIntStateOf(0) }
+    var nsfwUnlocked by remember { mutableStateOf(false) }
+    var showNsfwPassword by remember { mutableStateOf(false) }
+    var nsfwPasswordEntry by remember { mutableStateOf("") }
+    var nsfwPasswordError by remember { mutableStateOf<String?>(null) }
+    val nsfwPrefs = remember { context.getSharedPreferences("mediapilot_nsfw", android.content.Context.MODE_PRIVATE) }
+    val nsfwPasswordConfigured = remember { nsfwPrefs.contains("password_hash") && nsfwPrefs.contains("password_salt") }
     var query by remember { mutableStateOf("") }
     var mediaType by remember { mutableStateOf(MediaType.MOVIE) }
     var apiKey by remember { mutableStateOf(initialApiKey) }
