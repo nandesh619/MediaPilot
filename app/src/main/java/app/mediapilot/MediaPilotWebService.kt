@@ -331,7 +331,7 @@ class MediaPilotWebService : Service() {
                         val resolution = call.request.queryParameters["resolution"].orEmpty()
                         val language = call.request.queryParameters["language"].orEmpty()
                         val originalLanguage = call.request.queryParameters["original_language"]
-                        val year = call.request.queryParameters["year"]?.toIntOrNull()
+                        var year = call.request.queryParameters["year"]?.toIntOrNull()
                         val rawCategory = call.request.queryParameters["category"] ?: type
                         val principal = resolvePrincipal(call) ?: return@get
                         if (rawCategory.equals("nsfw", ignoreCase = true) && !MediaPilotCatalogAccessPolicy.canAccess(principal, NsfwClassification.NSFW)) {
@@ -408,12 +408,12 @@ class MediaPilotWebService : Service() {
                         if (!requireAuthorization(call)) return@post
                         try {
                             val body = JSONObject(call.receiveText())
-                            val title = body.optString("title").trim()
+                            var title = body.optString("title").trim()
                             val type = body.optString("type")
                             val resolution = body.optString("resolution")
                             val language = body.optString("language")
                             val originalLanguage = body.optString("original_language").takeIf { it.isNotBlank() }
-                            val year = body.optString("year").toIntOrNull()
+                            var year = body.optString("year").toIntOrNull()
                             val rawCategory = body.optString("category").ifBlank { type }
                             val principal = resolvePrincipal(call) ?: return@post
                             if (rawCategory.equals("nsfw", ignoreCase = true) && !MediaPilotCatalogAccessPolicy.canAccess(principal, NsfwClassification.NSFW)) {
@@ -438,6 +438,7 @@ class MediaPilotWebService : Service() {
                                     return@post
                                 }
                                 title = metadata.canonicalTitle
+                                if (metadata.year != null) year = metadata.year
                             }
                             val category = IndexerCategory.fromApi(rawCategory)
                             if (title.isBlank() || type !in listOf("movie", "tv") || category == null ||
