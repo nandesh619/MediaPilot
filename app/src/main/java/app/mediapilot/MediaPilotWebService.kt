@@ -703,63 +703,39 @@ class MediaPilotWebService : Service() {
                                 respondApiError(call, HttpStatusCode.Conflict, "MEDIA_LENGTH_UNKNOWN", "The storage provider does not expose a seekable file length")
                                 return@get
                             }
-                            val range = app.mediapilot.server.MediaByteRangeParser.parse(
+                            val plan = app.mediapilot.server.MediaByteRangeParser.responsePlan(
                                 call.request.headers[HttpHeaders.Range], length
                             )
                             call.response.headers.append(HttpHeaders.AcceptRanges, "bytes")
                             call.response.headers.append(HttpHeaders.CacheControl, "private, no-store")
                             val mime = contentResolver.getType(uri)?.let { runCatching { ContentType.parse(it) }.getOrNull() }
                                 ?: ContentType.Application.OctetStream
-                            when (range) {
-                                app.mediapilot.server.MediaRangeResult.Unsatisfiable -> {
-                                    call.response.headers.append(HttpHeaders.ContentRange, "bytes */$length")
-                                    call.respond(HttpStatusCode(416, "Range Not Satisfiable"))
-                                }
-                                app.mediapilot.server.MediaRangeResult.FullResponse -> {
-                                    call.response.headers.append(HttpHeaders.ContentLength, length.toString())
-                                    call.respondOutputStream(mime, HttpStatusCode.OK) {
-                                        withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                            val live = contentResolver.openFileDescriptor(uri, "r")
-                                                ?: throw java.io.IOException("Media storage disconnected before streaming")
-                                            live.use { pfd ->
-                                                java.io.FileInputStream(pfd.fileDescriptor).use { input ->
-                                                    input.channel.position(0L)
-                                                    val buffer = ByteArray(64 * 1024)
-                                                    var remaining = length
-                                                    while (remaining > 0L) {
-                                                        val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                                                        if (read < 0) throw java.io.EOFException("Media file ended before its catalogued length")
-                                                        write(buffer, 0, read)
-                                                        remaining -= read
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                is app.mediapilot.server.MediaRangeResult.Partial -> {
-                                    val selected = range.range
-                                    call.response.headers.append(
-                                        HttpHeaders.ContentRange,
-                                        "bytes \${selected.start}-\${selected.endInclusive}/$length"
-                                    )
-                                    call.response.headers.append(HttpHeaders.ContentLength, selected.length.toString())
-                                    call.respondOutputStream(mime, HttpStatusCode.PartialContent) {
-                                        withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                            val live = contentResolver.openFileDescriptor(uri, "r")
-                                                ?: throw java.io.IOException("Media storage disconnected before streaming")
-                                            live.use { pfd ->
-                                                java.io.FileInputStream(pfd.fileDescriptor).use { input ->
-                                                    input.channel.position(selected.start)
-                                                    val buffer = ByteArray(64 * 1024)
-                                                    var remaining = selected.length
-                                                    while (remaining > 0L) {
-                                                        val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                                                        if (read < 0) throw java.io.EOFException("Media file ended before the requested range")
-                                                        write(buffer, 0, read)
-                                                        remaining -= read
-                                                    }
-                                                }
+                            if (plan.contentRange != null) {
+                                call.response.headers.append(HttpHeaders.ContentRange, plan.contentRange)
+                            }
+                            if (plan.statusCode == 416) {
+                                call.respond(HttpStatusCode(416, "Range Not Satisfiable"))
+                                return@get
+                            }
+                            call.response.headers.append(HttpHeaders.ContentLength, plan.contentLength.toString())
+                            val selected = plan.range
+                            call.respondOutputStream(
+                                mime,
+                                if (plan.statusCode == 206) HttpStatusCode.PartialContent else HttpStatusCode.OK
+                            ) {
+                                withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    val live = contentResolver.openFileDescriptor(uri, "r")
+                                        ?: throw java.io.IOException("Media storage disconnected before streaming")
+                                    live.use { pfd ->
+                                        java.io.FileInputStream(pfd.fileDescriptor).use { input ->
+                                            input.channel.position(selected?.start ?: 0L)
+                                            val buffer = ByteArray(64 * 1024)
+                                            var remaining = plan.contentLength
+                                            while (remaining > 0L) {
+                                                val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                                                if (read < 0) throw java.io.EOFException("Media file ended before the requested range")
+                                                write(buffer, 0, read)
+                                                remaining -= read
                                             }
                                         }
                                     }
