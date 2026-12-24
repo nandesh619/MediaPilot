@@ -45,7 +45,7 @@ All endpoints are under `/api/v1`.
 
 Root enrollment is intentionally gated by the existing server token, which is already held by the server owner. The first-Root creation is transactional so two simultaneous enrollment requests cannot create two Root accounts. The account-management API requires a Root session, not the legacy shared token.
 
-Existing catalogue, search, download, and streaming endpoints still use the legacy shared token in this phase. Session support is not yet a complete replacement for that authorization model. Do not expose the server port to the public internet.
+Protected routes accept Bearer sessions, while the legacy token remains a Root-equivalent compatibility credential. Session support is not yet a complete multi-user authorization model because download ownership and queue isolation are not implemented. Do not expose the server port to the public internet.
 
 ## Current route enforcement (incremental)
 
@@ -65,3 +65,7 @@ Existing catalogue, search, download, and streaming endpoints still use the lega
 - Request/download ownership and per-user queue visibility are not yet implemented; authenticated users currently share server-level download state.
 - NSFW classification is manual. Unknown items are fail-closed for users without NSFW permission, but Root must classify the catalogue.
 - Device-level and end-to-end authorization tests remain pending.
+- Server settings, indexer administration, storage details, wanted-list administration, diagnostics, and shared download queue controls now require Root authorization.
+- Direct magnet injection is Root-only. Normal/Restricted user requests must use the metadata-verified automatic request path.
+- Non-Root release searches and automatic download requests require a TMDB id; the server fetches the TMDB record and denies NSFW titles when the account lacks permission.
+- Root account creation and access management still require a real Root Bearer session. The old shared token is not accepted by the account-admin endpoints.
