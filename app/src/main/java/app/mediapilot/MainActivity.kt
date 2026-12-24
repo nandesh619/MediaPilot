@@ -947,6 +947,7 @@ private fun SettingsScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        LibraryStorageSettings()
         Spacer(Modifier.height(18.dp))
         Text("Downloads", style = MaterialTheme.typography.titleLarge)
         Row(
