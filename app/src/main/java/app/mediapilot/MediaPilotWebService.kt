@@ -512,11 +512,11 @@ h2{font-size:21px;margin:0}.grid{display:grid;grid-template-columns:repeat(auto-
 <button class="active" data-view="dashboard">Dashboard</button><button data-view="discover">Discover</button><button data-view="movies">Movies</button><button data-view="tv">TV Shows</button><button data-view="search">Search</button>
 </nav></header>
 <main>
+<div class="token" id="connectionPanel"><input id="token" type="password" autocomplete="off" placeholder="MediaPilot access token"><button id="saveToken">Connect</button></div>
+<div id="status" role="status">Enter your access token to connect.</div>
 <section id="dashboard"><div class="hero"><h1>MediaPilot Server</h1><div class="muted">Your Android media server is running on this device.</div></div><div class="grid" id="serverStats"><div class="empty">Connect to load server status.</div></div><div class="section-head"><h2>Downloads</h2><button id="refreshDownloads">Refresh</button></div><div id="downloadControls" class="token"><button id="pauseAll">Pause all</button><button id="resumeAll">Resume all</button></div><div id="downloadQueue" class="release-list"><div class="empty">No queue data yet.</div></div><div class="section-head"><h2>Server diagnostics</h2></div><div id="diagnostics" class="empty">Connect to load diagnostics.</div></section>
 <section id="discoverPanel" class="hidden"><section class="hero"><h1>Find your next favourite.</h1><div class="muted">Discover movies and series, explore details and get recommendations.</div>
 <form class="search" id="search"><input id="q" placeholder="Search movies and TV shows…" required><select id="type" aria-label="Search category"><option value="movie">Movies</option><option value="tv">TV Shows</option><option value="nsfw">NSFW</option></select><button class="primary">Search</button></form></section>
-<div class="token" id="connectionPanel"><input id="token" type="password" autocomplete="off" placeholder="MediaPilot access token"><button id="saveToken">Connect</button></div>
-<div id="status" role="status">Enter your access token to connect.</div>
 <section id="home"><div class="section-head"><h2>Trending movies</h2></div><div id="trendingMovies" class="grid"></div><div class="section-head"><h2>Trending TV</h2></div><div id="trendingTv" class="grid"></div></section>
 <section id="resultsSection" class="hidden"><div class="section-head"><h2 id="resultsTitle">Search results</h2></div><div id="results" class="grid"></div></section>
 <section id="detailSection" class="hidden"></section></section>
