@@ -91,7 +91,7 @@ class MediaPilotWebService : Service() {
                                 respondApiError(call, HttpStatusCode.InternalServerError, "ENROLLMENT_FAILED", "Could not create the Root account")
                             }
                         } finally {
-                            password.fill('\\u0000')
+                            password.fill(0.toChar())
                             store.close()
                         }
                     }
@@ -117,7 +117,7 @@ class MediaPilotWebService : Service() {
                                 ContentType.Application.Json
                             )
                         } finally {
-                            password.fill('\\u0000')
+                            password.fill(0.toChar())
                             store.close()
                         }
                     }
@@ -166,7 +166,7 @@ class MediaPilotWebService : Service() {
                             return@post
                         }
                         val role = MediaPilotRole.parse(body.optString("role"))
-                        if (role !in listOf(MediaPilotRole.NORMAL_USER, MediaPilotRole.RESTRICTED_USER)) {
+                        if (role != MediaPilotRole.NORMAL_USER && role != MediaPilotRole.RESTRICTED_USER) {
                             respondApiError(call, HttpStatusCode.BadRequest, "INVALID_ROLE", "Only NORMAL_USER and RESTRICTED_USER accounts can be created here")
                             return@post
                         }
@@ -190,7 +190,7 @@ class MediaPilotWebService : Service() {
                                 respondApiError(call, HttpStatusCode.InternalServerError, "ACCOUNT_CREATE_FAILED", "Could not create account")
                             }
                         } finally {
-                            password.fill('\\u0000')
+                            password.fill(0.toChar())
                             store.close()
                         }
                     }
