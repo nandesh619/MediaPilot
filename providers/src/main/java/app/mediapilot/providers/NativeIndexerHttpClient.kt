@@ -4,7 +4,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -78,8 +77,15 @@ class NativeIndexerHttpClient(
                 }
                 val code = connection.responseCode
                 connection.headerFields["Set-Cookie"]?.takeIf { it.isNotEmpty() }?.let { values ->
-                    val merged = values.map { it.substringBefore(';') }.filter { it.contains('=') }.joinToString("; ")
-                    if (merged.isNotBlank()) cookies[parsed.host.lowercase()] = merged
+                    val host = parsed.host.lowercase()
+                    val updated = cookies[host].orEmpty()
+                        .split(";").map(String::trim).filter { it.contains("=") }
+                        .associate { it.substringBefore("=") to it }
+                        .toMutableMap()
+                    values.map { it.substringBefore(";").trim() }
+                        .filter { it.contains("=") }
+                        .forEach { cookie -> updated[cookie.substringBefore("=")] = cookie }
+                    if (updated.isNotEmpty()) cookies[host] = updated.values.joinToString("; ")
                 }
                 val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                 val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
