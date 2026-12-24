@@ -177,10 +177,11 @@ class MediaPilotTorrentService : Service() {
             if (plans.has(job.id)) return@forEach
             val fileName = job.sourcePath.substringAfterLast('/').substringAfterLast('\\')
             val parsed = MediaFilenameParser.parse(fileName)
-            if (parsed.kind == app.mediapilot.library.ParsedMediaKind.UNKNOWN || parsed.title.isNullOrBlank()) return@forEach
+            val parsedTitle = parsed.title?.takeIf { it.isNotBlank() } ?: return@forEach
+            if (parsed.kind == app.mediapilot.library.ParsedMediaKind.UNKNOWN) return@forEach
             try {
                 val mediaType = if (parsed.kind == app.mediapilot.library.ParsedMediaKind.MOVIE) TmdbMediaType.MOVIE else TmdbMediaType.TV
-                val results = client.search(apiKey, parsed.title, mediaType)
+                val results = client.search(apiKey, parsedTitle, mediaType)
                 val episodes = if (mediaType == TmdbMediaType.TV && parsed.kind == app.mediapilot.library.ParsedMediaKind.EPISODE) {
                     val series = app.mediapilot.library.MediaIdentityResolver.resolve(parsed, results).selected
                     val seasonNumber = parsed.season
@@ -215,7 +216,8 @@ class MediaPilotTorrentService : Service() {
                 val mediaType = plan.optString("media_type").takeIf { it == "movie" || it == "tv" } ?: return@forEach
                 val destinationUri = job.destinationUri ?: return@forEach
                 val episode = plan.optJSONArray("episodes")?.optInt(0) ?: 0
-                val itemId = if (mediaType == "movie") "movie:\${tmdbId}:\${job.id}" else "tv:\${tmdbId}:\${plan.optInt("season")}:\${episode}:\${job.id}"
+                val seasonNumber = plan.optInt("season", -1).takeIf { it >= 0 } ?: 0
+                val itemId = if (mediaType == "movie") "movie:$tmdbId:${job.id}" else "tv:$tmdbId:$seasonNumber:$episode:${job.id}"
                 catalog.upsert(LibraryCatalogItem(
                     id = itemId, tmdbId = tmdbId, mediaType = mediaType, title = plan.optString("title"),
                     year = plan.optInt("year", -1).takeIf { it > 0 }, relativePath = job.relativePath,
