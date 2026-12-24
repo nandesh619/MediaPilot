@@ -358,7 +358,7 @@ class MediaPilotWebService : Service() {
                         proxyTmdb(call, "/search/$type", mapOf(
                             "query" to query,
                             "include_adult" to includeAdult.toString()
-                        ))
+                        ), apiVersioned = true)
                     }
                     get("/api/v1/metadata/{type}/{id}") {
                         if (!requireAuthorization(call)) return@get
@@ -372,7 +372,8 @@ class MediaPilotWebService : Service() {
                             call,
                             "/$type/$id",
                             mapOf("append_to_response" to "credits,videos,watch/providers"),
-                            enforceAdultAccess = true
+                            enforceAdultAccess = true,
+                            apiVersioned = true
                         )
                     }
                     get("/api/v1/playback/{id}") {
@@ -1520,12 +1521,17 @@ class MediaPilotWebService : Service() {
         call: ApplicationCall,
         path: String,
         parameters: Map<String, String>,
-        enforceAdultAccess: Boolean = false
+        enforceAdultAccess: Boolean = false,
+        apiVersioned: Boolean = false
     ) {
         val apiKey = getSharedPreferences("mediapilot", MODE_PRIVATE)
             .getString("tmdb_api_key", "").orEmpty()
         if (apiKey.isBlank()) {
-            call.respond(HttpStatusCode.PreconditionFailed, "Add your TMDB API key in MediaPilot Settings")
+            if (apiVersioned) {
+                respondApiError(call, HttpStatusCode.PreconditionFailed, "TMDB_KEY_MISSING", "Add your TMDB API key in MediaPilot Settings")
+            } else {
+                call.respond(HttpStatusCode.PreconditionFailed, "Add your TMDB API key in MediaPilot Settings")
+            }
             return
         }
         try {
@@ -1543,7 +1549,12 @@ class MediaPilotWebService : Service() {
                 val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
                 if (code !in 200..299) {
                     val message = runCatching { JSONObject(body).optString("status_message") }.getOrNull()
-                    call.respond(HttpStatusCode.BadGateway, message?.takeIf { it.isNotBlank() } ?: "TMDB request failed (HTTP $code)")
+                    val upstreamMessage = message?.takeIf { it.isNotBlank() } ?: "TMDB request failed (HTTP $code)"
+                    if (apiVersioned) {
+                        respondApiError(call, HttpStatusCode.BadGateway, "UPSTREAM_TMDB_ERROR", upstreamMessage)
+                    } else {
+                        call.respond(HttpStatusCode.BadGateway, upstreamMessage)
+                    }
                 } else {
                     if (enforceAdultAccess) {
                         val adult = runCatching { JSONObject(body).optBoolean("adult", false) }.getOrDefault(false)
@@ -1553,13 +1564,24 @@ class MediaPilotWebService : Service() {
                             return
                         }
                     }
-                    call.respondText(body, ContentType.Application.Json)
+                    if (apiVersioned) {
+                        call.respondText(
+                            JSONObject().put("api_version", "v1").put("data", JSONObject(body)).toString(),
+                            ContentType.Application.Json
+                        )
+                    } else {
+                        call.respondText(body, ContentType.Application.Json)
+                    }
                 }
             } finally {
                 connection.disconnect()
             }
         } catch (error: Exception) {
-            call.respond(HttpStatusCode.BadGateway, error.message ?: "TMDB request failed")
+            if (apiVersioned) {
+                respondApiError(call, HttpStatusCode.BadGateway, "UPSTREAM_TMDB_ERROR", "TMDB request failed")
+            } else {
+                call.respond(HttpStatusCode.BadGateway, error.message ?: "TMDB request failed")
+            }
         }
     }
 
