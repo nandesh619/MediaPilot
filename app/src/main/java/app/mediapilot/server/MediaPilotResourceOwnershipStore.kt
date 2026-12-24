@@ -22,6 +22,7 @@ class MediaPilotResourceOwnershipStore(context: Context) :
             db.beginTransaction()
             try {
                 db.execSQL("ALTER TABLE resource_ownership RENAME TO resource_ownership_v1")
+                db.execSQL("DROP INDEX IF EXISTS resource_owner_lookup")
                 createOwnershipTable(db)
                 db.execSQL("""
                     INSERT OR IGNORE INTO resource_ownership(resource_id, resource_type, owner_id, created_at)
