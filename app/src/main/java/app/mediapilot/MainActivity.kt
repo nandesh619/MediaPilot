@@ -330,19 +330,35 @@ private fun MediaPilotApp(
                     Text("Starting download service…")
                 }
             3 -> if (nsfwUnlocked) DiscoverScreen(
-                query, { query = it }, MediaType.NSFW, {}, results, loading, error, searched,
-                { selectedTitle = it }, {
+                query = query,
+                onQueryChange = { query = it },
+                mediaType = MediaType.NSFW,
+                onMediaTypeChange = {},
+                results = results,
+                loading = loading,
+                error = error,
+                searched = searched,
+                onSearch = {
                     if (apiKey.isBlank()) error = "Add your TMDB API key in Settings first."
                     else if (query.isBlank()) error = "Enter a title to search."
                     else {
-                        loading = true; error = null; searched = true
+                        loading = true
+                        error = null
+                        searched = true
                         scope.launch {
-                            try { results = tmdbClient.search(apiKey, query, TmdbMediaType.MOVIE, includeAdult = true) }
-                            catch (e: Exception) { error = e.message ?: "NSFW search failed."; results = emptyList() }
-                            finally { loading = false }
+                            try {
+                                results = tmdbClient.search(apiKey, query, TmdbMediaType.MOVIE, includeAdult = true)
+                            } catch (e: Exception) {
+                                error = e.message ?: "NSFW search failed."
+                                results = emptyList()
+                            } finally {
+                                loading = false
+                            }
                         }
                     }
-                }, Modifier.padding(innerPadding)
+                },
+                onTitleSelected = { selectedTitle = it },
+                modifier = Modifier.padding(innerPadding)
             ) else EmptyStateScreen("NSFW", "Unlock NSFW from the navigation bar.", Modifier.padding(innerPadding))
             4 -> LogsScreen(providerLogs = providerLogs, torrentDiagnostics = torrentDiagnostics, modifier = Modifier.padding(innerPadding))
             else -> SettingsScreen(
