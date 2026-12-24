@@ -35,6 +35,7 @@ import app.mediapilot.library.NsfwClassification
 import app.mediapilot.server.MediaPilotAccessPolicy
 import app.mediapilot.server.MediaPilotCatalogAccessPolicy
 import app.mediapilot.server.MediaPilotResourceOwnershipStore
+import app.mediapilot.server.MediaPilotLoginRateLimiter
 import app.mediapilot.server.OwnedResourceType
 import androidx.documentfile.provider.DocumentFile
 import android.net.Uri
@@ -494,9 +495,11 @@ class MediaPilotWebService : Service() {
                                         .put("attempts", 0)
                                         .put("state", "waiting")
                                         .put("created_at", System.currentTimeMillis())
-                                    MonitoringWorker.saveAndSchedule(this@MediaPilotWebService, monitored)
-                                    MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use {
-                                        it.assign(monitorId, OwnedResourceType.WANTED, principal.userId)
+                                    MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use { ownership ->
+                                        ownership.withResourceLock {
+                                            MonitoringWorker.saveAndSchedule(this@MediaPilotWebService, monitored)
+                                            ownership.assign(monitorId, OwnedResourceType.WANTED, principal.userId)
+                                        }
                                     }
                                     call.respondText(
                                         JSONObject().put("status", "monitored")
@@ -506,8 +509,13 @@ class MediaPilotWebService : Service() {
                                     )
                                     return@post
                                 }
-                            val torrentId = engine.addMagnet(best.result.magnetUri!!, File(filesDir, "downloads"))
-                            MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use { it.assign(torrentId, OwnedResourceType.DOWNLOAD, principal.userId) }
+                            val torrentId = MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use { ownership ->
+                                ownership.withResourceLock {
+                                    val addedId = engine.addMagnet(best.result.magnetUri!!, File(filesDir, "downloads"))
+                                    ownership.assign(addedId, OwnedResourceType.DOWNLOAD, principal.userId)
+                                    addedId
+                                }
+                            }
                             MonitorRecordStore.markManualGrab(
                                 this@MediaPilotWebService, title, type, year, best.result.releaseTitle
                             )
