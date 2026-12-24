@@ -61,7 +61,7 @@ Protected routes accept Bearer sessions, while the legacy token remains a Root-e
 ## Remaining security gaps
 
 - The legacy shared token is still accepted by protected routes as Root-equivalent. Anyone holding it has Root-level API access. Do not share it with Restricted or Normal users; do not expose port 8787 to the internet.
-- The current browser dashboard still authenticates with the legacy token. It does not yet provide account login/session storage.
+- The browser dashboard now uses account login and Bearer sessions. The legacy token is used only once during first-Root enrollment; it is not saved or used for normal browser API requests.
 - Request/download ownership and per-user queue visibility are not yet implemented; authenticated users currently share server-level download state.
 - NSFW classification is manual. Unknown items are fail-closed for users without NSFW permission, but Root must classify the catalogue.
 - Device-level and end-to-end authorization tests remain pending.
