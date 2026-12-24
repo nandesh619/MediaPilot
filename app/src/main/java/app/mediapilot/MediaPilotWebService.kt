@@ -472,7 +472,7 @@ class MediaPilotWebService : Service() {
                         }
                     }
                     post("/api/download") {
-                        if (!requireAuthorization(call)) return@post
+                        if (!requireRootAuthorization(call)) return@post
                         try {
                             val body = JSONObject(call.receiveText())
                             val magnet = body.optString("magnet").trim()
@@ -503,7 +503,7 @@ class MediaPilotWebService : Service() {
                     }
 
                     get("/api/v1/wanted") {
-                        if (!requireAuthorization(call)) return@get
+                        if (!requireRootAuthorization(call)) return@get
                         val rows = MonitorRecordStore.list(this@MediaPilotWebService)
                         call.respondText(
                             JSONObject().put("api_version", "v1").put("wanted", rows).toString(),
@@ -511,7 +511,7 @@ class MediaPilotWebService : Service() {
                         )
                     }
                     delete("/api/v1/wanted/{id}") {
-                        if (!requireAuthorization(call)) return@delete
+                        if (!requireRootAuthorization(call)) return@delete
                         val id = call.parameters["id"].orEmpty()
                         if (id.isBlank()) {
                             respondApiError(call, HttpStatusCode.BadRequest, "INVALID_ID", "A wanted item id is required")
@@ -524,7 +524,7 @@ class MediaPilotWebService : Service() {
                         }
                     }
                     get("/api/v1/indexers") {
-                        if (!requireAuthorization(call)) return@get
+                        if (!requireRootAuthorization(call)) return@get
                         val catalog = IndexerCatalog.builtIn()
                         val rows = JSONArray()
                         catalog.descriptors().forEach { item ->
@@ -546,7 +546,7 @@ class MediaPilotWebService : Service() {
                         )
                     }
                     post("/api/v1/indexers/{id}/enabled") {
-                        if (!requireAuthorization(call)) return@post
+                        if (!requireRootAuthorization(call)) return@post
                         val id = call.parameters["id"].orEmpty()
                         val known = IndexerCatalog.builtIn().descriptors().any { it.id == id }
                         if (!known) {
@@ -563,7 +563,7 @@ class MediaPilotWebService : Service() {
                         call.respondText(JSONObject().put("api_version", "v1").put("id", id).put("enabled", enabled).toString(), ContentType.Application.Json)
                     }
                     post("/api/v1/indexers/test") {
-                        if (!requireAuthorization(call)) return@post
+                        if (!requireRootAuthorization(call)) return@post
                         val catalog = IndexerCatalog.builtIn()
                         val prefs = indexerPreferences()
                         val providers = catalog.providers().filter { prefs.getBoolean("enabled_" + it.id, true) }
@@ -585,7 +585,7 @@ class MediaPilotWebService : Service() {
                         call.respondText(JSONObject().put("api_version", "v1").put("checked_at", System.currentTimeMillis()).put("results", statuses).toString(), ContentType.Application.Json)
                     }
                     get("/api/v1/storage") {
-                        if (!requireAuthorization(call)) return@get
+                        if (!requireRootAuthorization(call)) return@get
                         val libraryPrefs = getSharedPreferences("mediapilot_library", MODE_PRIVATE)
                         val rawTree = libraryPrefs.getString("library_tree_uri", null)
                         val library = JSONObject().put("configured", !rawTree.isNullOrBlank())
@@ -618,7 +618,7 @@ class MediaPilotWebService : Service() {
                         )
                     }
                     get("/api/v1/settings") {
-                        if (!requireAuthorization(call)) return@get
+                        if (!requireRootAuthorization(call)) return@get
                         val prefs = serverSettingsPreferences()
                         call.respondText(
                             JSONObject().put("api_version", "v1")
@@ -629,7 +629,7 @@ class MediaPilotWebService : Service() {
                         )
                     }
                     put("/api/v1/settings") {
-                        if (!requireAuthorization(call)) return@put
+                        if (!requireRootAuthorization(call)) return@put
                         val body = try {
                             JSONObject(call.receiveText())
                         } catch (_: Exception) {
@@ -669,7 +669,7 @@ class MediaPilotWebService : Service() {
                         )
                     }
                     get("/api/v1/downloads") {
-                        if (!requireAuthorization(call)) return@get
+                        if (!requireRootAuthorization(call)) return@get
                         val engine = MediaPilotTorrentService.engine
                         if (engine == null) {
                             respondApiError(call, HttpStatusCode.ServiceUnavailable, "ENGINE_STARTING", "Torrent engine is starting")
@@ -692,7 +692,7 @@ class MediaPilotWebService : Service() {
                         }
                     }
                     post("/api/v1/downloads/{id}/pause") {
-                        if (!requireAuthorization(call)) return@post
+                        if (!requireRootAuthorization(call)) return@post
                         val id = call.parameters["id"].orEmpty()
                         val engine = MediaPilotTorrentService.engine
                         if (id.isBlank() || engine == null) {
@@ -708,7 +708,7 @@ class MediaPilotWebService : Service() {
                         }
                     }
                     post("/api/v1/downloads/{id}/resume") {
-                        if (!requireAuthorization(call)) return@post
+                        if (!requireRootAuthorization(call)) return@post
                         val id = call.parameters["id"].orEmpty()
                         val engine = MediaPilotTorrentService.engine
                         if (id.isBlank() || engine == null) {
@@ -724,7 +724,7 @@ class MediaPilotWebService : Service() {
                         }
                     }
                     post("/api/v1/downloads/pause-all") {
-                        if (!requireAuthorization(call)) return@post
+                        if (!requireRootAuthorization(call)) return@post
                         val engine = MediaPilotTorrentService.engine
                         if (engine == null) {
                             respondApiError(call, HttpStatusCode.ServiceUnavailable, "ENGINE_STARTING", "Torrent engine is starting")
@@ -738,7 +738,7 @@ class MediaPilotWebService : Service() {
                         }
                     }
                     post("/api/v1/downloads/resume-all") {
-                        if (!requireAuthorization(call)) return@post
+                        if (!requireRootAuthorization(call)) return@post
                         val engine = MediaPilotTorrentService.engine
                         if (engine == null) {
                             respondApiError(call, HttpStatusCode.ServiceUnavailable, "ENGINE_STARTING", "Torrent engine is starting")
@@ -752,7 +752,7 @@ class MediaPilotWebService : Service() {
                         }
                     }
                     post("/api/v1/downloads/{id}/remove") {
-                        if (!requireAuthorization(call)) return@post
+                        if (!requireRootAuthorization(call)) return@post
                         val id = call.parameters["id"].orEmpty()
                         val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
                         if (id.isBlank() || body == null || !body.has("delete_files") ||
@@ -981,7 +981,7 @@ class MediaPilotWebService : Service() {
                         }
                     }
                     get("/api/v1/diagnostics") {
-                        if (!requireAuthorization(call)) return@get
+                        if (!requireRootAuthorization(call)) return@get
                         val rows = JSONArray()
                         MediaPilotTorrentService.engine?.diagnostics().orEmpty().forEach { rows.put(it) }
                         call.respondText(JSONObject().put("api_version", "v1").put("entries", rows).toString(), ContentType.Application.Json)
@@ -1060,6 +1060,19 @@ class MediaPilotWebService : Service() {
             return MediaPilotPrincipal("legacy-owner", MediaPilotRole.ROOT, nsfwAllowed = true)
         }
         return null
+    }
+
+    private suspend fun requireRootAuthorization(call: ApplicationCall): Boolean {
+        val principal = resolvePrincipal(call)
+        if (principal == null) {
+            respondApiError(call, HttpStatusCode.Unauthorized, "UNAUTHORIZED", "A valid account session is required")
+            return false
+        }
+        if (!MediaPilotAccessPolicy.canManageServer(principal)) {
+            respondApiError(call, HttpStatusCode.Forbidden, "ROOT_REQUIRED", "Root access is required for server administration")
+            return false
+        }
+        return true
     }
 
     private suspend fun requireAuthorization(call: ApplicationCall): Boolean {
