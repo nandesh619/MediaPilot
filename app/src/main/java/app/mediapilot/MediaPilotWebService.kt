@@ -38,6 +38,7 @@ import app.mediapilot.server.MediaPilotResourceOwnershipStore
 import app.mediapilot.server.MediaPilotLoginRateLimiter
 import app.mediapilot.server.MediaPilotPlaybackStateStore
 import app.mediapilot.server.MediaPilotPlaybackStatus
+import app.mediapilot.server.MediaPilotApiContract
 import app.mediapilot.server.CpuCounters
 import app.mediapilot.server.CpuUsageCalculator
 import app.mediapilot.server.OwnedResourceType
@@ -1437,8 +1438,7 @@ class MediaPilotWebService : Service() {
 
     private suspend fun respondApiError(call: ApplicationCall, status: HttpStatusCode, code: String, message: String) {
         call.respondText(
-            JSONObject().put("api_version", "v1")
-                .put("error", JSONObject().put("code", code).put("message", message)).toString(),
+            MediaPilotApiContract.errorEnvelope(code, message).toString(),
             ContentType.Application.Json,
             status
         )
