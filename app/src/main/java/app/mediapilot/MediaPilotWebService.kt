@@ -390,8 +390,12 @@ class MediaPilotWebService : Service() {
 
 
     private suspend fun respondApiError(call: ApplicationCall, status: HttpStatusCode, code: String, message: String) {
-        call.respond(status, JSONObject().put("api_version", "v1")
-            .put("error", JSONObject().put("code", code).put("message", message)))
+        call.respondText(
+            JSONObject().put("api_version", "v1")
+                .put("error", JSONObject().put("code", code).put("message", message)).toString(),
+            ContentType.Application.Json,
+            status
+        )
     }
 
     private suspend fun requireAuthorization(call: ApplicationCall): Boolean {
