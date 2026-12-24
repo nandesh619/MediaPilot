@@ -26,3 +26,23 @@ The current web service still authorizes requests with X-MediaPilot-Token. This 
 3. Resolve bearer sessions into principals and enforce role policy on every catalogue, search, request, and stream path.
 4. Add NSFW classification to catalogue records and re-check permissions at media delivery.
 5. Add integration tests for persistence, expiry/revocation, and authorization across every API route.
+
+
+## HTTP endpoints added in the follow-up batch
+
+All endpoints are under `/api/v1`.
+
+| Method | Endpoint | Authentication | Purpose |
+|---|---|---|---|
+| GET | `/auth/status` | Legacy `X-MediaPilot-Token` | Reports whether initial Root enrollment has happened |
+| POST | `/auth/enroll-root` | Legacy `X-MediaPilot-Token` | Atomically creates the first and only Root account |
+| POST | `/auth/login` | Public; username/password | Creates a user session and returns its bearer token once |
+| GET | `/auth/me` | `Authorization: Bearer <token>` | Returns the current account and session expiry |
+| POST | `/auth/logout` | `Authorization: Bearer <token>` | Revokes the current session |
+| GET | `/admin/users` | Root bearer session | Lists account metadata (never password material) |
+| POST | `/admin/users` | Root bearer session | Creates Normal or Restricted users |
+| PATCH | `/admin/users/{id}/access` | Root bearer session | Enables/disables an account and controls NSFW permission |
+
+Root enrollment is intentionally gated by the existing server token, which is already held by the server owner. The first-Root creation is transactional so two simultaneous enrollment requests cannot create two Root accounts. The account-management API requires a Root session, not the legacy shared token.
+
+Existing catalogue, search, download, and streaming endpoints still use the legacy shared token in this phase. Session support is not yet a complete replacement for that authorization model. Do not expose the server port to the public internet.
