@@ -81,7 +81,7 @@ class MediaPilotTorrentService : Service() {
                     (failure.message ?: failure.javaClass.simpleName))
             }
 
-            var retryDelayMs = INITIAL_RETRY_DELAY_MS
+            val recoveryPolicy = TorrentServiceRecoveryPolicy()
             var lastResumeSaveAt = 0L
             var lastImportRecoveryAt = System.currentTimeMillis()
             var healthySince = 0L
@@ -106,7 +106,7 @@ class MediaPilotTorrentService : Service() {
                         }
                         val now = System.currentTimeMillis()
                         if (now - healthySince >= HEALTHY_RESET_INTERVAL_MS) {
-                            retryDelayMs = INITIAL_RETRY_DELAY_MS
+                            recoveryPolicy.resetAfterHealthyPeriod()
                         }
                         if (now - lastResumeSaveAt >= RESUME_SAVE_INTERVAL_MS) {
                             currentEngine.saveResumeData()
@@ -155,16 +155,30 @@ class MediaPilotTorrentService : Service() {
                         foregroundActive = true
                     }
                     val detail = failure.message ?: failure.javaClass.simpleName
+                    currentEngine.recordServiceDiagnostic("Engine loop failure: $detail")
                     updateNotificationText("Torrent engine recovering: $detail")
                     // Tear down a partially failed session before retrying start().
                     // stop() resets the engine's started flag even if native shutdown reports an error.
                     runCatching { currentEngine.stop() }
                         .onFailure { stopFailure ->
-                            updateNotificationText("Torrent recovery shutdown warning: " +
-                                (stopFailure.message ?: stopFailure.javaClass.simpleName))
+                            val shutdownDetail = stopFailure.message ?: stopFailure.javaClass.simpleName
+                            currentEngine.recordServiceDiagnostic("Recovery shutdown warning: $shutdownDetail")
+                            updateNotificationText("Torrent recovery shutdown warning: $shutdownDetail")
                         }
-                    delay(retryDelayMs)
-                    retryDelayMs = (retryDelayMs * 2).coerceAtMost(MAX_RETRY_DELAY_MS)
+                    val retry = recoveryPolicy.nextRetry()
+                    if (retry == null) {
+                        val terminal = "Torrent engine recovery stopped after " + recoveryPolicy.maxAttempts +
+                            " failed attempts. Restart the download service to try again."
+                        currentEngine.recordServiceDiagnostic(terminal)
+                        android.util.Log.e("MediaPilotTorrentService", terminal, failure)
+                        updateNotificationText(terminal)
+                        break
+                    }
+                    updateNotificationText(
+                        "Torrent engine recovery attempt " + retry.attempt + "/" + recoveryPolicy.maxAttempts +
+                            " in " + (retry.delayMs / 1000) + "s: " + detail
+                    )
+                    delay(retry.delayMs)
                 }
             }
         }
@@ -398,8 +412,6 @@ class MediaPilotTorrentService : Service() {
         private const val MONITOR_INTERVAL_MS = 1_000L
         private const val RESUME_SAVE_INTERVAL_MS = 60_000L
         private const val IMPORT_RECOVERY_INTERVAL_MS = 30_000L
-        private const val INITIAL_RETRY_DELAY_MS = 2_000L
-        private const val MAX_RETRY_DELAY_MS = 60_000L
         private const val HEALTHY_RESET_INTERVAL_MS = 30_000L
         private const val SERVICE_SHUTDOWN_TIMEOUT_MS = 10_000L
         const val KEEP_IDLE_SERVICE_PREF = "keep_torrent_service_idle"

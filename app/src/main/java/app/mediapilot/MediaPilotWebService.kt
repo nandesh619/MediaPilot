@@ -1100,6 +1100,55 @@ class MediaPilotWebService : Service() {
                             catalog.close()
                         }
                     }
+                    head("/api/v1/library/{id}/stream") {
+                        if (!requireAuthorization(call)) return@head
+                        val id = call.parameters["id"].orEmpty()
+                        if (id.isBlank()) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_LIBRARY_ID", "A library item id is required")
+                            return@head
+                        }
+                        val principal = resolvePrincipal(call) ?: return@head
+                        val catalog = LibraryCatalogStore(this@MediaPilotWebService)
+                        try {
+                            val item = catalog.get(id)
+                            if (item == null || !MediaPilotCatalogAccessPolicy.canAccess(principal, item.nsfwClassification)) {
+                                respondApiError(call, HttpStatusCode.NotFound, "LIBRARY_ITEM_NOT_FOUND", "Library item does not exist")
+                                return@head
+                            }
+                            if (item.availability != app.mediapilot.library.CatalogAvailability.AVAILABLE) {
+                                respondApiError(call, HttpStatusCode.ServiceUnavailable, "MEDIA_UNAVAILABLE", "The media storage is not currently available")
+                                return@head
+                            }
+                            val uri = Uri.parse(item.documentUri)
+                            if (uri.scheme != "content") {
+                                respondApiError(call, HttpStatusCode.Conflict, "INVALID_MEDIA_DOCUMENT", "The catalogued media document cannot be opened")
+                                return@head
+                            }
+                            val descriptor = try { contentResolver.openFileDescriptor(uri, "r") } catch (_: Exception) { null }
+                            if (descriptor == null) {
+                                catalog.updateAvailability(id, app.mediapilot.library.CatalogAvailability.STORAGE_OFFLINE)
+                                respondApiError(call, HttpStatusCode.ServiceUnavailable, "MEDIA_STORAGE_OFFLINE", "Reconnect the media storage and refresh the library")
+                                return@head
+                            }
+                            val length = descriptor.use { it.statSize }
+                            if (length < 0L) {
+                                respondApiError(call, HttpStatusCode.Conflict, "MEDIA_LENGTH_UNKNOWN", "The storage provider does not expose a seekable file length")
+                                return@head
+                            }
+                            // RFC 9110 Range semantics apply to GET. HEAD reports the
+                            // complete representation metadata and ignores any Range header.
+                            call.response.headers.append(HttpHeaders.AcceptRanges, "bytes")
+                            call.response.headers.append(HttpHeaders.CacheControl, "private, no-store")
+                            val mime = contentResolver.getType(uri)?.let { runCatching { ContentType.parse(it) }.getOrNull() }
+                                ?: ContentType.Application.OctetStream
+                            call.response.headers.append(HttpHeaders.ContentLength, length.toString())
+                            call.respondOutputStream(mime, HttpStatusCode.OK) { }
+                        } catch (error: Exception) {
+                            respondApiError(call, HttpStatusCode.InternalServerError, "MEDIA_HEAD_FAILED", error.message ?: "Could not inspect media")
+                        } finally {
+                            catalog.close()
+                        }
+                    }
                     get("/api/v1/library/{id}/stream") {
                         if (!requireAuthorization(call)) return@get
                         val id = call.parameters["id"].orEmpty()
