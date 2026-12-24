@@ -107,7 +107,13 @@ class TorrentQueueStoreTest {
             // Expected: stale-temp recovery refuses to destroy an unexpected non-empty directory.
         }
 
-        assertEquals(listOf(original), TorrentQueueStore(file).load())
+        // The failed writer must not replace or truncate the last committed queue.
+        // The intentionally obstructed temp path prevents load() from performing stale-temp cleanup,
+        // so compare the committed primary bytes directly here.
+        val committed = file.readText()
+        assertTrue(committed.contains("torrent.0.id=original"))
+        assertTrue(committed.contains("torrent.0.magnet=magnet:?xt=urn:btih:original"))
+        assertTrue(committed.contains("torrent.0.directory=/downloads/original"))
     }
 
     @Test fun missingFileLoadsAsEmptyQueue() {
