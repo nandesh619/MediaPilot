@@ -29,6 +29,7 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
                 destination_uri TEXT,
                 attempt_count INTEGER NOT NULL DEFAULT 0,
                 last_error TEXT,
+                metadata_json TEXT,
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL
             )
@@ -38,8 +39,10 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Schema migrations must be added here before incrementing DATABASE_VERSION.
         if (oldVersion < 1) onCreate(db)
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE $TABLE ADD COLUMN metadata_json TEXT")
+        }
     }
 
     fun enqueue(job: ImportJob): ImportJob {
@@ -72,6 +75,25 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
     fun listCompletedJobs(): List<ImportJob> =
         readableDatabase.query(TABLE, null, "state = ?", arrayOf(ImportJobState.COMPLETED.name),
             null, null, "updated_at ASC").use { it.toImportJobs() }
+
+    /** Queued and completed jobs whose TMDB identity has not yet been resolved. */
+    fun listJobsNeedingMetadata(): List<ImportJob> =
+        readableDatabase.query(
+            TABLE, null,
+            "metadata_json IS NULL AND state IN (?, ?)",
+            arrayOf(ImportJobState.QUEUED.name, ImportJobState.COMPLETED.name),
+            null, null, "created_at ASC"
+        ).use { it.toImportJobs() }
+
+    /** Persist identification/review state in the same durable journal as the file move. */
+    fun updateMetadataJson(id: String, metadataJson: String): Boolean {
+        require(metadataJson.isNotBlank()) { "Metadata JSON is required." }
+        val values = ContentValues().apply {
+            put("metadata_json", metadataJson)
+            put("updated_at", System.currentTimeMillis())
+        }
+        return writableDatabase.update(TABLE, values, "id = ?", arrayOf(id)) == 1
+    }
 
     fun updateQueuedRelativePath(id: String, relativePath: String): Boolean {
         require(relativePath.isNotBlank()) { "Planned destination path is required." }
@@ -191,6 +213,7 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
         put("destination_uri", destinationUri)
         put("attempt_count", attemptCount)
         put("last_error", lastError)
+        put("metadata_json", metadataJson)
         put("created_at", createdAt)
         put("updated_at", updatedAt)
     }
@@ -212,6 +235,7 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
         destinationUri = getStringOrNull("destination_uri"),
         attemptCount = getInt(getColumnIndexOrThrow("attempt_count")),
         lastError = getStringOrNull("last_error"),
+        metadataJson = getStringOrNull("metadata_json"),
         createdAt = getLong(getColumnIndexOrThrow("created_at")),
         updatedAt = getLong(getColumnIndexOrThrow("updated_at"))
     )
@@ -223,7 +247,7 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
 
     companion object {
         private const val DATABASE_NAME = "mediapilot_import_jobs.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
         private const val TABLE = "import_jobs"
     }
 }
