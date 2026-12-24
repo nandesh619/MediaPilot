@@ -74,7 +74,7 @@ import app.mediapilot.tmdb.TmdbTitle
 import app.mediapilot.torrent.MediaPilotTorrentEngine
 import kotlinx.coroutines.launch
 
-private enum class MediaType { MOVIE, TV }
+private enum class MediaType { MOVIE, TV, NSFW }
 
 private val MediaPilotFont = FontFamily(Font(app.mediapilot.R.font.instrument_sans))
 private val MediaPilotTypography = Typography().run {
@@ -174,6 +174,12 @@ private fun MediaPilotApp(
     }
     val downloadRoot = remember { java.io.File(context.filesDir, "downloads") }
     var selectedTab by remember { mutableIntStateOf(0) }
+    var nsfwUnlocked by remember { mutableStateOf(false) }
+    var showNsfwPassword by remember { mutableStateOf(false) }
+    var nsfwPasswordEntry by remember { mutableStateOf("") }
+    var nsfwPasswordError by remember { mutableStateOf<String?>(null) }
+    val nsfwPrefs = remember { context.getSharedPreferences("mediapilot_nsfw", android.content.Context.MODE_PRIVATE) }
+    val nsfwPasswordConfigured = remember { nsfwPrefs.contains("password_hash") && nsfwPrefs.contains("password_salt") }
     var query by remember { mutableStateOf("") }
     var mediaType by remember { mutableStateOf(MediaType.MOVIE) }
     var apiKey by remember { mutableStateOf(initialApiKey) }
@@ -210,10 +216,10 @@ private fun MediaPilotApp(
         },
         bottomBar = {
             NavigationBar(containerColor = Color(0xFF1D2E4B)) {
-                listOf("Discover", "Library", "Downloads", "Logs", "Settings").forEachIndexed { index, label ->
+                listOf("Discover", "Library", "Downloads", "NSFW", "Logs", "Settings").forEachIndexed { index, label ->
                     NavigationBarItem(
                         selected = selectedTab == index,
-                        onClick = { selectedTab = index },
+                        onClick = { if (index == 3) { nsfwPasswordEntry = ""; nsfwPasswordError = null; if (!nsfwPasswordConfigured) { selectedTab = 5; android.widget.Toast.makeText(context, "Set an NSFW password in Settings first.", android.widget.Toast.LENGTH_LONG).show() } else showNsfwPassword = true } else { if (selectedTab == 3) nsfwUnlocked = false; selectedTab = index } },
                         icon = {},
                         label = { Text(label) }
                     )
@@ -302,7 +308,8 @@ private fun MediaPilotApp(
                                 results = tmdbClient.search(
                                     apiKey,
                                     query,
-                                    if (mediaType == MediaType.MOVIE) TmdbMediaType.MOVIE else TmdbMediaType.TV
+                                    if (mediaType == MediaType.TV) TmdbMediaType.TV else TmdbMediaType.MOVIE,
+                                    includeAdult = mediaType == MediaType.NSFW
                                 )
                             } catch (exception: Exception) {
                                 error = exception.message ?: "TMDB search failed. Check your connection and API key."
@@ -322,11 +329,38 @@ private fun MediaPilotApp(
                     CircularProgressIndicator()
                     Text("Starting download service…")
                 }
-            3 -> LogsScreen(
-                providerLogs = providerLogs,
-                torrentDiagnostics = torrentDiagnostics,
+            3 -> if (nsfwUnlocked) DiscoverScreen(
+                query = query,
+                onQueryChange = { query = it },
+                mediaType = MediaType.NSFW,
+                onMediaTypeChange = {},
+                results = results,
+                loading = loading,
+                error = error,
+                searched = searched,
+                onSearch = {
+                    if (apiKey.isBlank()) error = "Add your TMDB API key in Settings first."
+                    else if (query.isBlank()) error = "Enter a title to search."
+                    else {
+                        loading = true
+                        error = null
+                        searched = true
+                        scope.launch {
+                            try {
+                                results = tmdbClient.search(apiKey, query, TmdbMediaType.MOVIE, includeAdult = true)
+                            } catch (e: Exception) {
+                                error = e.message ?: "NSFW search failed."
+                                results = emptyList()
+                            } finally {
+                                loading = false
+                            }
+                        }
+                    }
+                },
+                onTitleSelected = { selectedTitle = it },
                 modifier = Modifier.padding(innerPadding)
-            )
+            ) else EmptyStateScreen("NSFW", "Unlock NSFW from the navigation bar.", Modifier.padding(innerPadding))
+            4 -> LogsScreen(providerLogs = providerLogs, torrentDiagnostics = torrentDiagnostics, modifier = Modifier.padding(innerPadding))
             else -> SettingsScreen(
                 apiKey = apiKey,
                 webToken = webToken,
@@ -337,10 +371,36 @@ private fun MediaPilotApp(
                 onStopWeb = { onStopWeb(); webRunning = false },
                 onApiKeyChange = { apiKey = it },
                 onSaveApiKey = onSaveApiKey,
+                nsfwPasswordConfigured = nsfwPasswordConfigured,
+                onSaveNsfwPassword = { password ->
+                    val salt = NsfwPassword.createSalt()
+                    nsfwPrefs.edit().putString("password_salt", salt)
+                        .putString("password_hash", NsfwPassword.hash(password, salt)).apply()
+                },
                 modifier = Modifier.padding(innerPadding)
             )
         }
     }
+    if (showNsfwPassword) AlertDialog(
+        onDismissRequest = { showNsfwPassword = false; nsfwPasswordEntry = "" },
+        title = { Text("Unlock NSFW") },
+        text = {
+            Column {
+                OutlinedTextField(value = nsfwPasswordEntry, onValueChange = { nsfwPasswordEntry = it; nsfwPasswordError = null },
+                    singleLine = true, label = { Text("Password") },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                nsfwPasswordError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = { TextButton(onClick = {
+            val salt = nsfwPrefs.getString("password_salt", "").orEmpty()
+            val expected = nsfwPrefs.getString("password_hash", "").orEmpty()
+            if (NsfwPassword.verify(nsfwPasswordEntry, salt, expected)) {
+                nsfwUnlocked = true; selectedTab = 3; showNsfwPassword = false; nsfwPasswordEntry = ""
+            } else nsfwPasswordError = "Incorrect password"
+        }) { Text("Unlock") } },
+        dismissButton = { TextButton(onClick = { showNsfwPassword = false; nsfwPasswordEntry = "" }) { Text("Cancel") } }
+    )
 }
 
 
@@ -707,6 +767,11 @@ private fun DiscoverScreen(
                     onClick = { onMediaTypeChange(MediaType.TV) },
                     label = { Text("TV shows") }
                 )
+                FilterChip(
+                    selected = mediaType == MediaType.NSFW,
+                    onClick = { onMediaTypeChange(MediaType.NSFW) },
+                    label = { Text("NSFW") }
+                )
             }
             Button(
                 onClick = onSearch,
@@ -855,6 +920,8 @@ private fun SettingsScreen(
     onStopWeb: () -> Unit,
     onApiKeyChange: (String) -> Unit,
     onSaveApiKey: (String) -> Unit,
+    nsfwPasswordConfigured: Boolean,
+    onSaveNsfwPassword: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
@@ -947,6 +1014,18 @@ private fun SettingsScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Text("NSFW access", style = MaterialTheme.typography.titleLarge)
+        var newNsfwPassword by remember { mutableStateOf("") }
+        var confirmNsfwPassword by remember { mutableStateOf("") }
+        var nsfwSaveMessage by remember { mutableStateOf<String?>(null) }
+        Text(if (nsfwPasswordConfigured) "Password is set. Enter a new password below to change it." else "Set a password to protect the NSFW section.", style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(value = newNsfwPassword, onValueChange = { newNsfwPassword = it; nsfwSaveMessage = null }, singleLine = true, label = { Text("New NSFW password") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = confirmNsfwPassword, onValueChange = { confirmNsfwPassword = it; nsfwSaveMessage = null }, singleLine = true, label = { Text("Confirm password") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+        Button(enabled = newNsfwPassword.isNotBlank() && newNsfwPassword == confirmNsfwPassword, onClick = {
+            onSaveNsfwPassword(newNsfwPassword)
+            newNsfwPassword = ""; confirmNsfwPassword = ""; nsfwSaveMessage = "NSFW password saved."
+        }) { Text(if (nsfwPasswordConfigured) "Change password" else "Set password") }
+        nsfwSaveMessage?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
         LibraryStorageSettings()
         Spacer(Modifier.height(18.dp))
         Text("Downloads", style = MaterialTheme.typography.titleLarge)
