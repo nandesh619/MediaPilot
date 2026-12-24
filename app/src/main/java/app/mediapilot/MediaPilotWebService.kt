@@ -26,6 +26,11 @@ import app.mediapilot.indexer.IndexerCategory
 import app.mediapilot.indexer.IndexerCatalog
 import app.mediapilot.library.LibraryCatalogStore
 import app.mediapilot.library.SafStorageAccess
+import app.mediapilot.server.MediaPilotAccount
+import app.mediapilot.server.MediaPilotAccountStore
+import app.mediapilot.server.MediaPilotRole
+import app.mediapilot.server.MediaPilotSession
+import app.mediapilot.server.MediaPilotAccessPolicy
 import androidx.documentfile.provider.DocumentFile
 import android.net.Uri
 import android.os.StatFs
@@ -56,6 +61,184 @@ class MediaPilotWebService : Service() {
             server = embeddedServer(CIO, host = "0.0.0.0", port = PORT) {
                 routing {
                     get("/") { call.respondText(assets.open("mediapilot-web.html").bufferedReader().use { it.readText() }, ContentType.Text.Html) }
+
+                    get("/api/v1/auth/status") {
+                        if (!requireAuthorization(call)) return@get
+                        val store = MediaPilotAccountStore(this@MediaPilotWebService)
+                        try {
+                            call.respondText(
+                                JSONObject().put("api_version", "v1")
+                                    .put("root_enrolled", store.hasRootAccount())
+                                    .put("enrollment_requires_legacy_token", true).toString(),
+                                ContentType.Application.Json
+                            )
+                        } finally {
+                            store.close()
+                        }
+                    }
+                    // One-time enrollment is protected by the existing owner-held server token.
+                    post("/api/v1/auth/enroll-root") {
+                        if (!requireAuthorization(call)) return@post
+                        val store = MediaPilotAccountStore(this@MediaPilotWebService)
+                        val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
+                        if (body == null) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_BODY", "A valid JSON body is required")
+                            return@post
+                        }
+                        val password = body.optString("password").toCharArray()
+                        try {
+                            val account = store.enrollInitialRoot(
+                                body.optString("username"), body.optString("display_name"), password
+                            )
+                            call.respondText(
+                                JSONObject().put("api_version", "v1").put("account", account.toPublicJson()).toString(),
+                                ContentType.Application.Json, HttpStatusCode.Created
+                            )
+                        } catch (error: IllegalStateException) {
+                            respondApiError(call, HttpStatusCode.Conflict, "ROOT_ALREADY_ENROLLED", error.message ?: "Root is already enrolled")
+                        } catch (error: IllegalArgumentException) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_ACCOUNT", error.message ?: "Invalid account details")
+                        } catch (error: Exception) {
+                            if (error.javaClass.simpleName.contains("Constraint")) {
+                                respondApiError(call, HttpStatusCode.Conflict, "USERNAME_EXISTS", "Username is already in use")
+                            } else {
+                                respondApiError(call, HttpStatusCode.InternalServerError, "ENROLLMENT_FAILED", "Could not create the Root account")
+                            }
+                        } finally {
+                            password.fill(0.toChar())
+                            store.close()
+                        }
+                    }
+                    post("/api/v1/auth/login") {
+                        val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
+                        if (body == null) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_BODY", "A valid JSON body is required")
+                            return@post
+                        }
+                        val password = body.optString("password").toCharArray()
+                        val store = MediaPilotAccountStore(this@MediaPilotWebService)
+                        try {
+                            val account = store.authenticate(body.optString("username"), password)
+                            if (account == null) {
+                                respondApiError(call, HttpStatusCode.Unauthorized, "INVALID_CREDENTIALS", "Username or password is incorrect")
+                                return@post
+                            }
+                            val (session, token) = store.createSession(account.id)
+                            call.respondText(
+                                JSONObject().put("api_version", "v1").put("token", token)
+                                    .put("token_type", "Bearer").put("expires_at", session.expiresAt)
+                                    .put("account", account.toPublicJson()).toString(),
+                                ContentType.Application.Json
+                            )
+                        } finally {
+                            password.fill(0.toChar())
+                            store.close()
+                        }
+                    }
+                    get("/api/v1/auth/me") {
+                        val session = requireUserSession(call) ?: return@get
+                        call.respondText(
+                            JSONObject().put("api_version", "v1").put("account", session.account.toPublicJson())
+                                .put("session", JSONObject().put("id", session.id).put("expires_at", session.expiresAt)).toString(),
+                            ContentType.Application.Json
+                        )
+                    }
+                    post("/api/v1/auth/logout") {
+                        val token = bearerToken(call) ?: run {
+                            respondApiError(call, HttpStatusCode.Unauthorized, "UNAUTHORIZED", "A valid Bearer session is required")
+                            return@post
+                        }
+                        val store = MediaPilotAccountStore(this@MediaPilotWebService)
+                        try {
+                            if (!store.revokeSession(token)) {
+                                respondApiError(call, HttpStatusCode.Unauthorized, "INVALID_SESSION", "Session is expired or already revoked")
+                            } else {
+                                call.respondText(JSONObject().put("api_version", "v1").put("status", "logged_out").toString(), ContentType.Application.Json)
+                            }
+                        } finally {
+                            store.close()
+                        }
+                    }
+                    get("/api/v1/admin/users") {
+                        val session = requireRootSession(call) ?: return@get
+                        val store = MediaPilotAccountStore(this@MediaPilotWebService)
+                        try {
+                            call.respondText(
+                                JSONObject().put("api_version", "v1").put("users",
+                                    JSONArray().apply { store.listAccounts().forEach { put(it.toPublicJson()) } }).toString(),
+                                ContentType.Application.Json
+                            )
+                        } finally {
+                            store.close()
+                        }
+                    }
+                    post("/api/v1/admin/users") {
+                        val session = requireRootSession(call) ?: return@post
+                        val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
+                        if (body == null) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_BODY", "A valid JSON body is required")
+                            return@post
+                        }
+                        val role = MediaPilotRole.parse(body.optString("role"))
+                        if (role != MediaPilotRole.NORMAL_USER && role != MediaPilotRole.RESTRICTED_USER) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_ROLE", "Only NORMAL_USER and RESTRICTED_USER accounts can be created here")
+                            return@post
+                        }
+                        val password = body.optString("password").toCharArray()
+                        val store = MediaPilotAccountStore(this@MediaPilotWebService)
+                        try {
+                            val account = store.createAccount(
+                                body.optString("username"), body.optString("display_name"), role!!, password,
+                                nsfwAllowed = role == MediaPilotRole.NORMAL_USER && body.optBoolean("nsfw_allowed", false)
+                            )
+                            call.respondText(
+                                JSONObject().put("api_version", "v1").put("account", account.toPublicJson()).toString(),
+                                ContentType.Application.Json, HttpStatusCode.Created
+                            )
+                        } catch (error: IllegalArgumentException) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_ACCOUNT", error.message ?: "Invalid account details")
+                        } catch (error: Exception) {
+                            if (error.javaClass.simpleName.contains("Constraint")) {
+                                respondApiError(call, HttpStatusCode.Conflict, "USERNAME_EXISTS", "Username is already in use")
+                            } else {
+                                respondApiError(call, HttpStatusCode.InternalServerError, "ACCOUNT_CREATE_FAILED", "Could not create account")
+                            }
+                        } finally {
+                            password.fill(0.toChar())
+                            store.close()
+                        }
+                    }
+                    patch("/api/v1/admin/users/{id}/access") {
+                        val session = requireRootSession(call) ?: return@patch
+                        val id = call.parameters["id"].orEmpty()
+                        val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
+                        if (id.isBlank() || body == null || !body.has("enabled") || !body.has("nsfw_allowed")) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_ACCESS_UPDATE", "Provide enabled and nsfw_allowed")
+                            return@patch
+                        }
+                        if (body.opt("enabled") !is Boolean || body.opt("nsfw_allowed") !is Boolean) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_ACCESS_UPDATE", "enabled and nsfw_allowed must be booleans")
+                            return@patch
+                        }
+                        val store = MediaPilotAccountStore(this@MediaPilotWebService)
+                        try {
+                            val existing = store.getAccount(id)
+                            if (existing == null) {
+                                respondApiError(call, HttpStatusCode.NotFound, "USER_NOT_FOUND", "Account does not exist")
+                                return@patch
+                            }
+                            if (existing.role == MediaPilotRole.ROOT && !body.getBoolean("enabled") &&
+                                store.listAccounts().count { it.role == MediaPilotRole.ROOT && it.enabled } <= 1) {
+                                respondApiError(call, HttpStatusCode.Conflict, "LAST_ROOT_ACCOUNT", "The last Root account cannot be disabled")
+                                return@patch
+                            }
+                            store.updateAccountAccess(id, body.getBoolean("enabled"), body.getBoolean("nsfw_allowed"))
+                            val updated = store.getAccount(id) ?: existing
+                            call.respondText(JSONObject().put("api_version", "v1").put("account", updated.toPublicJson()).toString(), ContentType.Application.Json)
+                        } finally {
+                            store.close()
+                        }
+                    }
                     get("/api/status") {
                         if (!authorized(call.request.headers["X-MediaPilot-Token"])) {
                             call.respond(HttpStatusCode.Unauthorized, "Unauthorized")
@@ -760,6 +943,48 @@ class MediaPilotWebService : Service() {
         return START_STICKY
     }
 
+
+    private fun bearerToken(call: ApplicationCall): String? {
+        val header = call.request.headers[HttpHeaders.Authorization] ?: return null
+        if (!header.startsWith("Bearer ", ignoreCase = true)) return null
+        return header.substringAfter(' ').trim().takeIf { it.isNotBlank() }
+    }
+
+    private suspend fun requireUserSession(call: ApplicationCall): MediaPilotSession? {
+        val token = bearerToken(call)
+        if (token == null) {
+            respondApiError(call, HttpStatusCode.Unauthorized, "UNAUTHORIZED", "A valid Bearer session is required")
+            return null
+        }
+        val store = MediaPilotAccountStore(this)
+        return try {
+            store.resolveSession(token) ?: run {
+                respondApiError(call, HttpStatusCode.Unauthorized, "INVALID_SESSION", "Session is expired, revoked, or disabled")
+                null
+            }
+        } finally {
+            store.close()
+        }
+    }
+
+    private suspend fun requireRootSession(call: ApplicationCall): MediaPilotSession? {
+        val session = requireUserSession(call) ?: return null
+        if (!MediaPilotAccessPolicy.canManageUsers(session.account.principal())) {
+            respondApiError(call, HttpStatusCode.Forbidden, "ROOT_REQUIRED", "Only the Root account can manage users")
+            return null
+        }
+        return session
+    }
+
+    private fun MediaPilotAccount.toPublicJson() = JSONObject()
+        .put("id", id)
+        .put("username", username)
+        .put("display_name", displayName)
+        .put("role", role.name.lowercase())
+        .put("nsfw_allowed", nsfwAllowed)
+        .put("enabled", enabled)
+        .put("created_at", createdAt)
+        .put("updated_at", updatedAt)
 
     private suspend fun respondApiError(call: ApplicationCall, status: HttpStatusCode, code: String, message: String) {
         call.respondText(
