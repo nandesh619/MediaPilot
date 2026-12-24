@@ -71,6 +71,43 @@ class MediaPilotWebService : Service() {
                         }
                         proxyTmdb(call, "/search/$type", mapOf("query" to query, "include_adult" to (call.request.queryParameters["include_adult"] == "true").toString()))
                     }
+                    get("/api/discover") {
+                        if (!requireAuthorization(call)) return@get
+                        val type = call.request.queryParameters["type"].orEmpty().ifBlank { "movie" }
+                        if (type !in listOf("movie", "tv")) {
+                            call.respond(HttpStatusCode.BadRequest, "type must be movie or tv")
+                            return@get
+                        }
+                        val params = linkedMapOf<String, String>(
+                            "include_adult" to "false",
+                            "include_video" to "false",
+                            "sort_by" to "popularity.desc",
+                            "page" to (call.request.queryParameters["page"]?.toIntOrNull()?.coerceIn(1, 500) ?: 1).toString()
+                        )
+                        val genres = call.request.queryParameters["with_genres"]?.takeIf { it.matches(Regex("[0-9,]+")) }
+                        if (genres != null) params["with_genres"] = genres
+                        val year = call.request.queryParameters["year"]?.toIntOrNull()
+                        if (year != null && year in 1900..2100) {
+                            params[if (type == "movie") "primary_release_year" else "first_air_date_year"] = year.toString()
+                        }
+                        val minRating = call.request.queryParameters["min_rating"]?.toDoubleOrNull()
+                        if (minRating != null && minRating in 0.0..10.0) params["vote_average.gte"] = minRating.toString()
+                        val minVotes = call.request.queryParameters["min_votes"]?.toIntOrNull()
+                        if (minVotes != null && minVotes in 0..1000000) params["vote_count.gte"] = minVotes.toString()
+                        val language = call.request.queryParameters["original_language"]?.takeIf { it.matches(Regex("[a-z]{2}")) }
+                        if (language != null) params["with_original_language"] = language
+                        val runtimeMin = call.request.queryParameters["runtime_min"]?.toIntOrNull()
+                        val runtimeMax = call.request.queryParameters["runtime_max"]?.toIntOrNull()
+                        if (type == "movie") {
+                            if (runtimeMin != null && runtimeMin in 1..600) params["with_runtime.gte"] = runtimeMin.toString()
+                            if (runtimeMax != null && runtimeMax in 1..600) params["with_runtime.lte"] = runtimeMax.toString()
+                        }
+                        val sort = call.request.queryParameters["sort_by"]
+                            ?.takeIf { it in listOf("popularity.desc", "vote_average.desc", "primary_release_date.desc", "primary_release_date.asc", "vote_count.desc") }
+                            ?: "popularity.desc"
+                        params["sort_by"] = sort
+                        proxyTmdb(call, "/discover/$type", params)
+                    }
                     get("/api/trending") {
                         if (!requireAuthorization(call)) return@get
                         val type = call.request.queryParameters["type"].orEmpty().ifBlank { "movie" }
@@ -594,7 +631,7 @@ h2{font-size:21px;margin:0}.grid{display:grid;grid-template-columns:repeat(auto-
 .detail img{width:100%;border-radius:12px}.detail h2{font-size:30px;margin:4px 0 10px}.detail p{line-height:1.55}
 .backdrop{width:100%;max-height:390px;object-fit:cover;border-radius:16px;margin-bottom:18px}.release-panel{margin-top:18px;padding:14px;background:#111a28;border:1px solid var(--line);border-radius:14px}.release-panel h3{margin:0 0 12px}.release-controls{display:flex;gap:8px;flex-wrap:wrap}.release-controls select{flex:1;min-width:110px}.release-list{display:grid;gap:10px;margin-top:12px}.release-card{padding:12px;border:1px solid var(--line);border-radius:12px}.release-card b{display:block;line-height:1.4}.release-card p{font-size:13px;margin:7px 0}.release-card button{margin-top:6px}.subsection{margin:24px 0}.subsection h3{margin:0 0 12px;font-size:19px}.people{display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:12px}.person{background:var(--panel);border-radius:12px;overflow:hidden}.person img{width:100%;aspect-ratio:2/3;object-fit:cover}.person div{padding:8px;font-size:13px}.person b{display:block}.season{padding:12px;background:var(--panel);border-radius:12px}.season b{display:block}.trailer{display:inline-block;color:var(--accent);padding:10px 0}
 .pills{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0}.pill{border:1px solid var(--line);padding:5px 9px;border-radius:999px;color:var(--muted);font-size:12px}
-.hidden{display:none!important}.empty{padding:25px;border:1px dashed var(--line);border-radius:14px;color:var(--muted)}
+.filter-panel{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;padding:16px;margin:16px 0 24px;background:linear-gradient(145deg,#102d37,#172634);border:1px solid #176477;border-radius:18px;box-shadow:0 12px 32px #00151d55}.filter-panel .field{display:grid;gap:6px}.filter-panel label{font-size:12px;color:var(--muted);font-weight:650}.filter-panel select,.filter-panel input{width:100%}.genre-picks{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:7px}.genre-picks label{display:flex;align-items:center;gap:6px;padding:7px 10px;border:1px solid var(--line);border-radius:999px;background:#101a27;color:#eaf7fa;font-size:12px}.genre-picks input{accent-color:#00c5d8;min-width:auto}.filter-actions{grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}.filter-panel .primary,nav button.active,.brand span{--accent:#00c5d8}.filter-panel .primary{background:#00c5d8;border-color:#00c5d8;color:#05212a}.filter-toggle{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:18px 0 8px}.filter-toggle button{border-color:#176477;color:#7ceafa}.hidden{display:none!important}.empty{padding:25px;border:1px dashed var(--line);border-radius:14px;color:var(--muted)}
 @media(max-width:620px){.detail{grid-template-columns:110px 1fr;padding:13px;gap:13px}.detail h2{font-size:22px}.grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:11px}}
 </style></head><body>
 <header><div class="brand">Media<span>Pilot</span></div><nav>
@@ -606,6 +643,21 @@ h2{font-size:21px;margin:0}.grid{display:grid;grid-template-columns:repeat(auto-
 <section id="dashboard"><div class="hero"><h1>MediaPilot Server</h1><div class="muted">Your Android media server is running on this device.</div></div><div class="grid" id="serverStats"><div class="empty">Connect to load server status.</div></div><div class="section-head"><h2>Downloads</h2><button id="refreshDownloads">Refresh</button></div><div id="downloadControls" class="token"><button id="pauseAll">Pause all</button><button id="resumeAll">Resume all</button></div><div id="downloadQueue" class="release-list"><div class="empty">No queue data yet.</div></div><div class="section-head"><h2>Server diagnostics</h2></div><div id="diagnostics" class="empty">Connect to load diagnostics.</div></section>
 <section id="discoverPanel" class="hidden"><section class="hero"><h1>Find your next favourite.</h1><div class="muted">Discover movies and series, explore details and get recommendations.</div>
 <form class="search" id="search"><input id="q" placeholder="Search movies and TV shows…" required><select id="type" aria-label="Search category"><option value="movie">Movies</option><option value="tv">TV Shows</option><option value="nsfw">NSFW</option></select><button class="primary">Search</button></form></section>
+<div class="filter-toggle"><div><h2>Discover filters</h2><div class="muted">Find titles by genre, year, rating and language.</div></div><button type="button" id="toggleFilters">Hide filters</button></div>
+<section class="filter-panel" id="discoverFilters">
+ <div class="field"><label for="filterYear">Release year</label><input id="filterYear" type="number" min="1900" max="2100" placeholder="Any year"></div>
+ <div class="field"><label for="filterRating">Minimum rating</label><select id="filterRating"><option value="">Any rating</option><option value="5">5+ / 10</option><option value="6">6+ / 10</option><option value="7">7+ / 10</option><option value="8">8+ / 10</option><option value="9">9+ / 10</option></select></div>
+ <div class="field"><label for="filterVotes">Minimum votes</label><select id="filterVotes"><option value="">Any votes</option><option value="50">50+</option><option value="100">100+</option><option value="500">500+</option><option value="1000">1,000+</option></select></div>
+ <div class="field"><label for="filterLanguage">Original language</label><select id="filterLanguage"><option value="">Any language</option><option value="en">English</option><option value="hi">Hindi</option><option value="ko">Korean</option><option value="ja">Japanese</option><option value="te">Telugu</option><option value="ta">Tamil</option><option value="mr">Marathi</option><option value="es">Spanish</option><option value="fr">French</option></select></div>
+ <div class="field" id="runtimeMinField"><label for="runtimeMin">Runtime minimum</label><select id="runtimeMin"><option value="">Any</option><option value="60">60 min</option><option value="90">90 min</option><option value="120">120 min</option></select></div>
+ <div class="field" id="runtimeMaxField"><label for="runtimeMax">Runtime maximum</label><select id="runtimeMax"><option value="">Any</option><option value="120">120 min</option><option value="150">150 min</option><option value="180">180 min</option><option value="240">240 min</option></select></div>
+ <div class="field"><label for="filterSort">Sort results</label><select id="filterSort"><option value="popularity.desc">Most popular</option><option value="vote_average.desc">Highest rated</option><option value="vote_count.desc">Most votes</option><option value="primary_release_date.desc">Newest first</option><option value="primary_release_date.asc">Oldest first</option></select></div>
+ <div class="field"><label for="filterType">Discover type</label><select id="filterType"><option value="movie">Movies</option><option value="tv">TV Shows</option></select></div>
+ <div class="genre-picks" id="genrePicks">
+  <label><input type="checkbox" value="28">Action</label><label><input type="checkbox" value="12">Adventure</label><label><input type="checkbox" value="16">Animation</label><label><input type="checkbox" value="35">Comedy</label><label><input type="checkbox" value="80">Crime</label><label><input type="checkbox" value="18">Drama</label><label><input type="checkbox" value="14">Fantasy</label><label><input type="checkbox" value="27">Horror</label><label><input type="checkbox" value="10749">Romance</label><label><input type="checkbox" value="878">Sci-Fi</label><label><input type="checkbox" value="53">Thriller</label><label><input type="checkbox" value="10752">War</label>
+ </div>
+ <div class="filter-actions"><button type="button" id="clearFilters">Clear filters</button><button type="button" class="primary" id="applyFilters">Apply filters</button></div>
+</section>
 <section id="home"><div class="section-head"><h2>Trending movies</h2></div><div id="trendingMovies" class="grid"></div><div class="section-head"><h2>Trending TV</h2></div><div id="trendingTv" class="grid"></div></section>
 <section id="resultsSection" class="hidden"><div class="section-head"><h2 id="resultsTitle">Search results</h2></div><div id="results" class="grid"></div></section>
 <section id="detailSection" class="hidden"></section></section>
@@ -623,9 +675,24 @@ function titleName(x,type){return x.title||x.name||(type==='movie'?'Untitled mov
 function posterCard(x,type){const b=document.createElement('button');b.className='poster';const img=document.createElement('img');img.loading='lazy';img.alt='';img.src=x.poster_path?'https://image.tmdb.org/t/p/w500'+x.poster_path:(x.poster||'');const name=document.createElement('span');name.className='name';name.textContent=titleName(x,type);const meta=document.createElement('span');meta.className='meta';const date=x.release_date||x.first_air_date||x.year||'';meta.textContent=[date.slice(0,4),x.vote_average?'★ '+Number(x.vote_average).toFixed(1):''].filter(Boolean).join(' · ');b.append(img,name,meta);b.addEventListener('click',()=>showDetails(x.id,type));return b}
 function renderGrid(node,items,type){node.replaceChildren();items=items.filter(x=>type==='nsfw'?x.adult:!x.adult);if(!items.length){node.innerHTML='<div class="empty">No titles found.</div>';return}items.forEach(x=>node.append(posterCard(x,type)))}
 async function loadTrending(type,node){try{const data=await api('/api/trending?type='+type);renderGrid(node,data.results||[],type)}catch(e){status.textContent=e.message}}
+async function loadDiscover(){
+ const type=$('#filterType').value;
+ const params=new URLSearchParams({type,sort_by:$('#filterSort').value});
+ const year=$('#filterYear').value.trim(),rating=$('#filterRating').value,votes=$('#filterVotes').value,language=$('#filterLanguage').value;
+ if(year)params.set('year',year);if(rating)params.set('min_rating',rating);if(votes)params.set('min_votes',votes);if(language)params.set('original_language',language);
+ const genres=[...document.querySelectorAll('#genrePicks input:checked')].map(x=>x.value);if(genres.length)params.set('with_genres',genres.join(','));
+ if(type==='movie'){if($('#runtimeMin').value)params.set('runtime_min',$('#runtimeMin').value);if($('#runtimeMax').value)params.set('runtime_max',$('#runtimeMax').value)}
+ $('#home').classList.add('hidden');$('#detailSection').classList.add('hidden');$('#resultsSection').classList.remove('hidden');
+ $('#resultsTitle').textContent='Discover '+(type==='movie'?'Movies':'TV Shows');status.textContent='Applying filters…';
+ try{const data=await api('/api/discover?'+params.toString());renderGrid($('#results'),data.results||[],type);status.textContent=(data.total_results||0)+' titles found · Page '+(data.page||1)}catch(e){status.textContent=e.message}
+}
+$('#applyFilters').addEventListener('click',loadDiscover);
+$('#toggleFilters').addEventListener('click',()=>{const panel=$('#discoverFilters');panel.classList.toggle('hidden');$('#toggleFilters').textContent=panel.classList.contains('hidden')?'Show filters':'Hide filters'});
+$('#clearFilters').addEventListener('click',()=>{$('#filterYear').value='';$('#filterRating').value='';$('#filterVotes').value='';$('#filterLanguage').value='';$('#runtimeMin').value='';$('#runtimeMax').value='';$('#filterSort').value='popularity.desc';document.querySelectorAll('#genrePicks input').forEach(x=>x.checked=false);loadDiscover()});
+$('#filterType').addEventListener('change',()=>{const movie=$('#filterType').value==='movie';$('#runtimeMinField').classList.toggle('hidden',!movie);$('#runtimeMaxField').classList.toggle('hidden',!movie)});
 async function connect(){localStorage.setItem('mediapilot_token',token.value.trim());try{await apiV1('/health');$('#connectionPanel').classList.add('hidden');status.textContent='Connected to MediaPilot';await refreshDashboard();if(downloadTimer)clearInterval(downloadTimer);downloadTimer=setInterval(()=>{if(currentView==='dashboard'&&token.value.trim())refreshDashboard()},5000)}catch(e){$('#connectionPanel').classList.remove('hidden');status.textContent=e.message}}
 $('#saveToken').addEventListener('click',connect);if(token.value)connect();
-document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x===b));currentView=b.dataset.view;$('#dashboard').classList.toggle('hidden',currentView!=='dashboard');$('#discoverPanel').classList.toggle('hidden',currentView==='dashboard');if(currentView==='dashboard'){refreshDashboard();return}$('#detailSection').classList.add('hidden');$('#resultsSection').classList.add('hidden');$('#home').classList.toggle('hidden',currentView==='search');if(currentView==='movies')loadTrending('movie',$('#trendingMovies'));if(currentView==='tv')loadTrending('tv',$('#trendingTv'));if(currentView==='search'){$('#home').classList.add('hidden');$('#resultsSection').classList.remove('hidden');$('#resultsTitle').textContent='Search for a title'}}));
+document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x===b));currentView=b.dataset.view;$('#dashboard').classList.toggle('hidden',currentView!=='dashboard');$('#discoverPanel').classList.toggle('hidden',currentView==='dashboard');if(currentView==='dashboard'){refreshDashboard();return}$('#detailSection').classList.add('hidden');$('#resultsSection').classList.add('hidden');$('#home').classList.toggle('hidden',currentView==='search');if(currentView==='discover')loadDiscover();if(currentView==='movies'){loadTrending('movie',$('#trendingMovies'));$('#filterType').value='movie'}if(currentView==='tv'){loadTrending('tv',$('#trendingTv'));$('#filterType').value='tv'};if(currentView==='search'){$('#home').classList.add('hidden');$('#resultsSection').classList.remove('hidden');$('#resultsTitle').textContent='Search for a title'}}));
 $('#search').addEventListener('submit',async e=>{e.preventDefault();const q=$('#q').value.trim(),type=$('#type').value;if(!q)return;$('#home').classList.add('hidden');$('#detailSection').classList.add('hidden');$('#resultsSection').classList.remove('hidden');$('#resultsTitle').textContent='Results for “'+q+'”';status.textContent='Searching…';try{const data=await api('/api/search?q='+encodeURIComponent(q)+'&type='+type);renderGrid($('#results'),data.results||[],type);status.textContent=(data.results||[]).length+' results'}catch(err){status.textContent=err.message}});
 async function showDetails(id,type){
  status.textContent='Loading title details…';$('#home').classList.add('hidden');$('#resultsSection').classList.add('hidden');
