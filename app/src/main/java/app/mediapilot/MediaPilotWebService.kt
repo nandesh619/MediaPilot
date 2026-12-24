@@ -35,6 +35,7 @@ import app.mediapilot.library.NsfwClassification
 import app.mediapilot.server.MediaPilotAccessPolicy
 import app.mediapilot.server.MediaPilotCatalogAccessPolicy
 import app.mediapilot.server.MediaPilotResourceOwnershipStore
+import app.mediapilot.server.MediaPilotLoginRateLimiter
 import app.mediapilot.server.OwnedResourceType
 import androidx.documentfile.provider.DocumentFile
 import android.net.Uri
@@ -122,14 +123,24 @@ class MediaPilotWebService : Service() {
                             respondApiError(call, HttpStatusCode.BadRequest, "INVALID_BODY", "A valid JSON body is required")
                             return@post
                         }
+                        val peer = call.request.local.remoteHost.ifBlank { "unknown-peer" }
+                        val limiter = MediaPilotLoginRateLimiter.processWide
+                        val retryAfter = limiter.retryAfterMillis(peer)
+                        if (retryAfter != null) {
+                            call.response.headers.append(HttpHeaders.RetryAfter, ((retryAfter + 999) / 1000).toString())
+                            respondApiError(call, HttpStatusCode.TooManyRequests, "LOGIN_RATE_LIMITED", "Too many failed sign-in attempts. Try again later.")
+                            return@post
+                        }
                         val password = body.optString("password").toCharArray()
                         val store = MediaPilotAccountStore(this@MediaPilotWebService)
                         try {
                             val account = store.authenticate(body.optString("username"), password)
                             if (account == null) {
+                                limiter.recordFailure(peer)
                                 respondApiError(call, HttpStatusCode.Unauthorized, "INVALID_CREDENTIALS", "Username or password is incorrect")
                                 return@post
                             }
+                            limiter.recordSuccess(peer)
                             val (session, token) = store.createSession(account.id)
                             call.respondText(
                                 JSONObject().put("api_version", "v1").put("token", token)
@@ -484,9 +495,11 @@ class MediaPilotWebService : Service() {
                                         .put("attempts", 0)
                                         .put("state", "waiting")
                                         .put("created_at", System.currentTimeMillis())
-                                    MonitoringWorker.saveAndSchedule(this@MediaPilotWebService, monitored)
-                                    MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use {
-                                        it.assign(monitorId, OwnedResourceType.WANTED, principal.userId)
+                                    MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use { ownership ->
+                                        ownership.withResourceLock {
+                                            MonitoringWorker.saveAndSchedule(this@MediaPilotWebService, monitored)
+                                            ownership.assignLocked(monitorId, OwnedResourceType.WANTED, principal.userId)
+                                        }
                                     }
                                     call.respondText(
                                         JSONObject().put("status", "monitored")
@@ -496,8 +509,13 @@ class MediaPilotWebService : Service() {
                                     )
                                     return@post
                                 }
-                            val torrentId = engine.addMagnet(best.result.magnetUri!!, File(filesDir, "downloads"))
-                            MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use { it.assign(torrentId, OwnedResourceType.DOWNLOAD, principal.userId) }
+                            val torrentId = MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use { ownership ->
+                                ownership.withResourceLock {
+                                    val addedId = engine.addMagnet(best.result.magnetUri!!, File(filesDir, "downloads"))
+                                    ownership.assignLocked(addedId, OwnedResourceType.DOWNLOAD, principal.userId)
+                                    addedId
+                                }
+                            }
                             MonitorRecordStore.markManualGrab(
                                 this@MediaPilotWebService, title, type, year, best.result.releaseTitle
                             )
@@ -566,21 +584,30 @@ class MediaPilotWebService : Service() {
                         val allowed = ownership.canAccess(id, OwnedResourceType.WANTED, session.account.id, session.account.role == MediaPilotRole.ROOT)
                         if (!allowed) { ownership.close(); respondApiError(call, HttpStatusCode.NotFound, "WANTED_NOT_FOUND", "Wanted item does not exist"); return@delete }
                         val isRoot = session.account.role == MediaPilotRole.ROOT
-                        if (!isRoot) {
-                            ownership.removeOwner(id, OwnedResourceType.WANTED, session.account.id)
-                            if (ownership.hasOwners(id, OwnedResourceType.WANTED)) {
-                                ownership.close()
-                                call.respondText(JSONObject().put("api_version", "v1").put("status", "detached").put("id", id)
-                                    .put("message", "This account was detached. The wanted monitor remains for its other requester(s).").toString(), ContentType.Application.Json)
-                                return@delete
+                        val outcome = ownership.withResourceLock {
+                            if (!isRoot) {
+                                ownership.removeOwnerLocked(id, OwnedResourceType.WANTED, session.account.id)
+                                if (ownership.hasOwners(id, OwnedResourceType.WANTED)) {
+                                    "detached"
+                                } else {
+                                    val removed = MonitorRecordStore.remove(this@MediaPilotWebService, id)
+                                    if (removed) ownership.removeLocked(id, OwnedResourceType.WANTED)
+                                    else ownership.assignLocked(id, OwnedResourceType.WANTED, session.account.id)
+                                    if (removed) "removed" else "missing"
+                                }
+                            } else {
+                                val removed = MonitorRecordStore.remove(this@MediaPilotWebService, id)
+                                if (removed) ownership.removeLocked(id, OwnedResourceType.WANTED)
+                                if (removed) "removed" else "missing"
                             }
                         }
-                        val removed = MonitorRecordStore.remove(this@MediaPilotWebService, id)
-                        if (removed) ownership.remove(id, OwnedResourceType.WANTED)
-                        else if (!isRoot) ownership.assign(id, OwnedResourceType.WANTED, session.account.id)
                         ownership.close()
-                        if (!removed) respondApiError(call, HttpStatusCode.NotFound, "WANTED_NOT_FOUND", "Wanted item does not exist")
-                        else call.respondText(JSONObject().put("api_version", "v1").put("status", "removed").put("id", id).toString(), ContentType.Application.Json)
+                        when (outcome) {
+                            "detached" -> call.respondText(JSONObject().put("api_version", "v1").put("status", "detached").put("id", id)
+                                .put("message", "This account was detached. The wanted monitor remains for its other requester(s).").toString(), ContentType.Application.Json)
+                            "removed" -> call.respondText(JSONObject().put("api_version", "v1").put("status", "removed").put("id", id).toString(), ContentType.Application.Json)
+                            else -> respondApiError(call, HttpStatusCode.NotFound, "WANTED_NOT_FOUND", "Wanted item does not exist")
+                        }
                     }
                     get("/api/v1/indexers") {
                         if (!requireRootAuthorization(call)) return@get
@@ -818,21 +845,31 @@ class MediaPilotWebService : Service() {
                         try {
                             val deleteFiles = body.getBoolean("delete_files")
                             val isRoot = session.account.role == MediaPilotRole.ROOT
-                            if (!isRoot) {
-                                ownership.removeOwner(id, OwnedResourceType.DOWNLOAD, session.account.id)
-                                if (ownership.hasOwners(id, OwnedResourceType.DOWNLOAD)) {
-                                    call.respondText(JSONObject().put("api_version", "v1").put("status", "detached").put("id", id)
-                                        .put("downloaded_files_deleted", false)
-                                        .put("message", "This account was detached. The shared download continues for its other requester(s).").toString(), ContentType.Application.Json)
-                                    return@post
+                            val outcome = ownership.withResourceLock {
+                                if (!isRoot) {
+                                    ownership.removeOwnerLocked(id, OwnedResourceType.DOWNLOAD, session.account.id)
+                                    if (ownership.hasOwners(id, OwnedResourceType.DOWNLOAD)) {
+                                        "detached"
+                                    } else if (!engine.remove(id, deleteFiles)) {
+                                        ownership.assignLocked(id, OwnedResourceType.DOWNLOAD, session.account.id)
+                                        "missing"
+                                    } else {
+                                        ownership.removeLocked(id, OwnedResourceType.DOWNLOAD)
+                                        "removed"
+                                    }
+                                } else if (!engine.remove(id, deleteFiles)) {
+                                    "missing"
+                                } else {
+                                    ownership.removeLocked(id, OwnedResourceType.DOWNLOAD)
+                                    "removed"
                                 }
                             }
-                            if (!engine.remove(id, deleteFiles)) {
-                                if (!isRoot) ownership.assign(id, OwnedResourceType.DOWNLOAD, session.account.id)
-                                respondApiError(call, HttpStatusCode.NotFound, "TORRENT_NOT_FOUND", "Torrent does not exist")
-                            } else {
-                                ownership.remove(id, OwnedResourceType.DOWNLOAD)
-                                call.respondText(JSONObject().put("api_version", "v1").put("status", "removed").put("id", id)
+                            when (outcome) {
+                                "detached" -> call.respondText(JSONObject().put("api_version", "v1").put("status", "detached").put("id", id)
+                                    .put("downloaded_files_deleted", false)
+                                    .put("message", "This account was detached. The shared download continues for its other requester(s).").toString(), ContentType.Application.Json)
+                                "missing" -> respondApiError(call, HttpStatusCode.NotFound, "TORRENT_NOT_FOUND", "Torrent does not exist")
+                                else -> call.respondText(JSONObject().put("api_version", "v1").put("status", "removed").put("id", id)
                                     .put("downloaded_files_deleted", deleteFiles).toString(), ContentType.Application.Json)
                             }
                         } catch (error: Exception) { respondApiError(call, HttpStatusCode.Conflict, "REMOVE_FAILED", error.message ?: "Could not remove torrent") }

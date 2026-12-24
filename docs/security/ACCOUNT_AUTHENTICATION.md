@@ -103,3 +103,17 @@ The public GET /api/v1/auth/status endpoint returns only whether a Root account 
 - A Normal or Restricted user removing a shared download/wanted request detaches only their own ownership. The underlying resource continues while another owner remains.
 - Root removal deletes the resource for all owners and clears all ownership rows. The caller must still explicitly choose whether downloaded files are deleted.
 - Schema v1 ownership rows are migrated into the v2 multi-owner table without losing their original owner.
+
+
+## Native account sessions and sign-in throttling
+
+- The native Accounts screen now creates a server-compatible bearer session after first Root enrollment or account sign-in. It restores the session on screen entry and validates it against the account database; expired, revoked, or disabled-account sessions are discarded.
+- Native bearer tokens are encrypted using AES-GCM with a key held by Android Keystore. Only the IV and ciphertext are stored in app preferences. Sign-out revokes the session before clearing the encrypted token.
+- Native account sign-in supports all account roles. Only Root sees account-management controls; Normal and Restricted accounts do not receive those controls.
+- The HTTP login endpoint throttles repeated failures per connecting peer: eight failures within a 15-minute rolling window result in HTTP 429 and a Retry-After header. The limiter is process-local and resets when the service process restarts; a durable distributed limiter remains future hardening before public exposure.
+
+## Shared-resource deletion concurrency
+
+- Shared download and wanted removal now hold one process-wide ownership lock across owner detachment, the last-owner check, and the corresponding torrent/monitor removal.
+- Owner assignment and ownership-row deletion use the same lock, preventing a concurrent request from attaching an owner between the final-owner check and resource deletion.
+- This is an in-process guarantee. MediaPilot currently runs its embedded server and ownership store in one Android app process; if multi-process service hosting is introduced, this lock must be replaced with a database-transaction-based coordination mechanism.
