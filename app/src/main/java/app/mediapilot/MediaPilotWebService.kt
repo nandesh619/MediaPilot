@@ -480,10 +480,14 @@ class MediaPilotWebService : Service() {
                                         .put("original_language", originalLanguage ?: "")
                                         .put("year", year ?: 0)
                                         .put("monitored", true)
+                                        .put("owner_user_id", principal.userId)
                                         .put("attempts", 0)
                                         .put("state", "waiting")
                                         .put("created_at", System.currentTimeMillis())
                                     MonitoringWorker.saveAndSchedule(this@MediaPilotWebService, monitored)
+                                    MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use {
+                                        it.assign(monitorId, OwnedResourceType.WANTED, principal.userId)
+                                    }
                                     call.respondText(
                                         JSONObject().put("status", "monitored")
                                             .put("message", "No suitable release found. MediaPilot will search again automatically.")
@@ -542,25 +546,30 @@ class MediaPilotWebService : Service() {
                     }
 
                     get("/api/v1/wanted") {
-                        if (!requireRootAuthorization(call)) return@get
-                        val rows = MonitorRecordStore.list(this@MediaPilotWebService)
-                        call.respondText(
-                            JSONObject().put("api_version", "v1").put("wanted", rows).toString(),
-                            ContentType.Application.Json
-                        )
+                        val session = requireUserSession(call) ?: return@get
+                        val isRoot = session.account.role == MediaPilotRole.ROOT
+                        val all = MonitorRecordStore.list(this@MediaPilotWebService)
+                        val filtered = JSONArray()
+                        MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use { ownership ->
+                            for (index in 0 until all.length()) {
+                                val row = all.optJSONObject(index) ?: continue
+                                if (ownership.canAccess(row.optString("id"), OwnedResourceType.WANTED, session.account.id, isRoot)) filtered.put(row)
+                            }
+                        }
+                        call.respondText(JSONObject().put("api_version", "v1").put("wanted", filtered).toString(), ContentType.Application.Json)
                     }
                     delete("/api/v1/wanted/{id}") {
-                        if (!requireRootAuthorization(call)) return@delete
+                        val session = requireUserSession(call) ?: return@delete
                         val id = call.parameters["id"].orEmpty()
-                        if (id.isBlank()) {
-                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_ID", "A wanted item id is required")
-                            return@delete
-                        }
-                        if (!MonitorRecordStore.remove(this@MediaPilotWebService, id)) {
-                            respondApiError(call, HttpStatusCode.NotFound, "WANTED_NOT_FOUND", "Wanted item does not exist")
-                        } else {
-                            call.respondText(JSONObject().put("api_version", "v1").put("status", "removed").put("id", id).toString(), ContentType.Application.Json)
-                        }
+                        if (id.isBlank()) { respondApiError(call, HttpStatusCode.BadRequest, "INVALID_ID", "A wanted item id is required"); return@delete }
+                        val ownership = MediaPilotResourceOwnershipStore(this@MediaPilotWebService)
+                        val allowed = ownership.canAccess(id, OwnedResourceType.WANTED, session.account.id, session.account.role == MediaPilotRole.ROOT)
+                        if (!allowed) { ownership.close(); respondApiError(call, HttpStatusCode.NotFound, "WANTED_NOT_FOUND", "Wanted item does not exist"); return@delete }
+                        val removed = MonitorRecordStore.remove(this@MediaPilotWebService, id)
+                        if (removed) ownership.remove(id, OwnedResourceType.WANTED)
+                        ownership.close()
+                        if (!removed) respondApiError(call, HttpStatusCode.NotFound, "WANTED_NOT_FOUND", "Wanted item does not exist")
+                        else call.respondText(JSONObject().put("api_version", "v1").put("status", "removed").put("id", id).toString(), ContentType.Application.Json)
                     }
                     get("/api/v1/indexers") {
                         if (!requireRootAuthorization(call)) return@get
