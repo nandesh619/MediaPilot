@@ -1,6 +1,5 @@
 package app.mediapilot.library
 
-import androidx.test.core.app.ApplicationProvider
 import android.content.Context
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -12,7 +11,7 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class LibraryCatalogStoreTest {
     @Test fun upsertAndAvailabilitySurviveStoreReopen() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
+        val context = org.robolectric.RuntimeEnvironment.getApplication() as Context
         context.deleteDatabase("mediapilot_library_catalog.db")
         val first = LibraryCatalogStore(context)
         first.upsert(
