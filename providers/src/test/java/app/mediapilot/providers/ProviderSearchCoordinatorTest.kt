@@ -84,4 +84,21 @@ class ProviderSearchCoordinatorTest {
         assertTrue(status.lastError.orEmpty().contains("Cloudflare"))
     }
 
+    @Test
+    fun identicalReleaseIsDeduplicatedAcrossProviders() = runBlocking {
+        fun provider(id: String) = object : TorrentProvider {
+            override val id = id
+            override val displayName = id
+            override val supportedMedia = setOf(MediaType.MOVIE)
+            override suspend fun search(query: MediaQuery) = listOf(
+                ProviderResult(id, "Example.2026.1080p", magnetUri = "magnet:?xt=urn:btih:abcdef123456")
+            )
+        }
+        val events = ProviderSearchCoordinator(listOf(provider("one"), provider("two")))
+            .search(MediaQuery("Example", 2026, MediaType.MOVIE)).toList()
+        val results = events.filterIsInstance<ProviderSearchEvent.Results>().flatMap { it.results }
+        assertEquals(1, results.size)
+        assertEquals(2, events.filterIsInstance<ProviderSearchEvent.Finished>().size)
+    }
+
 }
