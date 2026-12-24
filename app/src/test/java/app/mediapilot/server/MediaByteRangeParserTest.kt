@@ -95,4 +95,44 @@ class MediaByteRangeParserTest {
             }
         assertEquals(MediaRangeResult.Unsatisfiable, MediaByteRangeParser.parse("bytes=0-", 0L))
     }
+    @Test fun responsePlanClampsRequestedEndAndKeepsExactLength() {
+        assertEquals(
+            MediaStreamResponsePlan(206, 10L, "bytes 90-99/100", MediaByteRange(90L, 99L)),
+            MediaByteRangeParser.responsePlan("bytes=90-9999", 100L)
+        )
+    }
+
+    @Test fun suffixLargerThanFileReturnsWholeFileAsPartialResponse() {
+        assertEquals(
+            MediaStreamResponsePlan(206, 5L, "bytes 0-4/5", MediaByteRange(0L, 4L)),
+            MediaByteRangeParser.responsePlan("bytes=-500", 5L)
+        )
+    }
+
+    @Test fun rejectsOverflowingOffsetsAndMalformedRangeNumbers() {
+        listOf(
+            "bytes=999999999999999999999-",
+            "bytes=0-999999999999999999999",
+            "bytes=-999999999999999999999",
+            "bytes=abc-def"
+        ).forEach { header ->
+            assertEquals(MediaRangeResult.Unsatisfiable, MediaByteRangeParser.parse(header, 100L))
+            assertEquals(416, MediaByteRangeParser.responsePlan(header, 100L).statusCode)
+        }
+    }
+
+    @Test fun rejectsWhitespaceAndRepeatedSeparatorsInsideRange() {
+        listOf("bytes=1--2", "bytes=1-2-3", "bytes= - ", "bytes=1 -x")
+            .forEach { header ->
+                assertEquals(MediaRangeResult.Unsatisfiable, MediaByteRangeParser.parse(header, 100L))
+            }
+    }
+
+    @Test fun rangePlanForSingleByteAtEndIsValid() {
+        assertEquals(
+            MediaStreamResponsePlan(206, 1L, "bytes 99-99/100", MediaByteRange(99L, 99L)),
+            MediaByteRangeParser.responsePlan("bytes=99-99", 100L)
+        )
+    }
+
 }
