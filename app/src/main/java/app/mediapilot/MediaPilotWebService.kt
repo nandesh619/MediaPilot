@@ -1341,22 +1341,16 @@ class MediaPilotWebService : Service() {
 
     private fun readCpuUsagePercent(): Double? {
         return runCatching {
-            val values = File("/proc/stat").bufferedReader().useLines { lines ->
-                val first = lines.first { it.startsWith("cpu ") }.trim().split(Regex("\\s+")).drop(1).map { it.toLong() }
-                val idle = first[3] + (first.getOrNull(4) ?: 0L)
-                val total = first.sum()
-                idle to total
-            }
+            val current = File("/proc/stat").bufferedReader().useLines { lines ->
+                CpuUsageCalculator.parseProcStat(lines.firstOrNull { it.startsWith("cpu ") }.orEmpty())
+            } ?: return null
             val prefs = getSharedPreferences("mediapilot_health", MODE_PRIVATE)
-            val previousIdle = prefs.getLong("cpu_idle", -1L)
-            val previousTotal = prefs.getLong("cpu_total", -1L)
-            prefs.edit().putLong("cpu_idle", values.first).putLong("cpu_total", values.second).apply()
-            if (previousIdle < 0 || previousTotal < 0) null
-            else {
-                val totalDelta = values.second - previousTotal
-                val idleDelta = values.first - previousIdle
-                if (totalDelta <= 0) null else ((1.0 - idleDelta.toDouble() / totalDelta) * 100.0).coerceIn(0.0, 100.0)
-            }
+            val previous = CpuCounters(
+                idle = prefs.getLong("cpu_idle", -1L),
+                total = prefs.getLong("cpu_total", -1L)
+            ).takeIf { it.idle >= 0L && it.total >= 0L }
+            prefs.edit().putLong("cpu_idle", current.idle).putLong("cpu_total", current.total).apply()
+            CpuUsageCalculator.usagePercent(previous, current)
         }.getOrNull()
     }
 
