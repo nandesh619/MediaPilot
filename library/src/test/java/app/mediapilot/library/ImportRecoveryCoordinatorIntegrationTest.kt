@@ -16,7 +16,7 @@ class ImportRecoveryCoordinatorIntegrationTest {
     private val context: Context get() = org.robolectric.RuntimeEnvironment.getApplication()
 
     @Test
-    fun queuedImportWaitsForStorageThenCompletesAfterReconnect() = runBlocking {
+    fun queuedImportWaitsForStorageThenCompletesAfterReconnect() = runBlocking<Unit> {
         val source = tempSource("movie.mkv")
         val repo = FakeRepository(jobFor(source))
         var available = false
@@ -44,7 +44,7 @@ class ImportRecoveryCoordinatorIntegrationTest {
     }
 
     @Test
-    fun changedSourceIsSentToReviewAndNeverMoved() = runBlocking {
+    fun changedSourceIsSentToReviewAndNeverMoved() = runBlocking<Unit> {
         val source = tempSource("changed.mkv")
         val repo = FakeRepository(jobFor(source).copy(sourceSizeBytes = source.length() + 1))
         var moveCalls = 0
@@ -60,7 +60,7 @@ class ImportRecoveryCoordinatorIntegrationTest {
     }
 
     @Test
-    fun copyFailureSchedulesRetryAndIncrementsAttempt() = runBlocking {
+    fun copyFailureSchedulesRetryAndIncrementsAttempt() = runBlocking<Unit> {
         val source = tempSource("retry.mkv")
         val repo = FakeRepository(jobFor(source))
         val summary = coordinator(repo, FakeMover { _, _, _ ->
@@ -74,7 +74,7 @@ class ImportRecoveryCoordinatorIntegrationTest {
     }
 
     @Test
-    fun destinationConflictRequiresReviewAndPreservesSource() = runBlocking {
+    fun destinationConflictRequiresReviewAndPreservesSource() = runBlocking<Unit> {
         val source = tempSource("conflict.mkv")
         val repo = FakeRepository(jobFor(source))
         val summary = coordinator(repo, FakeMover { _, _, _ ->
