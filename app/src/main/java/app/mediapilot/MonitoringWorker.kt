@@ -17,6 +17,7 @@ import app.mediapilot.server.MediaPilotResourceOwnershipStore
 import app.mediapilot.server.OwnedResourceType
 import app.mediapilot.providers.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.collect
 import org.json.JSONArray
 import org.json.JSONObject
@@ -86,7 +87,7 @@ class MonitoringWorker(context: Context, params: WorkerParameters) : CoroutineWo
                             if (!MonitorRecordStore.isClaimed(applicationContext, id)) {
                                 null
                             } else {
-                                val torrentId = readyEngine.addMagnet(best.result.magnetUri!!, File(applicationContext.filesDir, "downloads"))
+                                val torrentId = runBlocking { readyEngine.addMagnet(best.result.magnetUri!!, File(applicationContext.filesDir, "downloads")) }
                                 if (ownerId.isNotBlank()) ownershipStore.assign(torrentId, OwnedResourceType.DOWNLOAD, ownerId)
                                 MonitorRecordStore.finishGrab(
                                     applicationContext, id, true, "Download queued: " + best.result.releaseTitle
