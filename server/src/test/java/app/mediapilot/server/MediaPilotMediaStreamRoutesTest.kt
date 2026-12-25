@@ -147,3 +147,26 @@ class MediaPilotMediaStreamRoutesTest {
         }
         assertEquals(HttpStatusCode(416, "Range Not Satisfiable"), multiple.status)
     }
+
+    @Test fun routePreservesOffsetsBeyondTwoGigabytes() = testApplication {
+        val expectedOffset = 4_999_999_998L
+        var actualOffset = -1L
+        val largeResolver = MediaStreamResolver { _, _ ->
+            MediaStreamResolution.Available(
+                length = 5_000_000_000L,
+                contentType = io.ktor.http.ContentType.Video.MP4,
+                openStreamAt = { offset ->
+                    actualOffset = offset
+                    ByteArrayInputStream("XY".toByteArray())
+                }
+            )
+        }
+        application { routing { mediaStreamRoutes(largeResolver) } }
+        val response = client.get("/api/v1/library/large/stream") {
+            header(HttpHeaders.Range, "bytes=4999999998-4999999999")
+        }
+        assertEquals(HttpStatusCode.PartialContent, response.status)
+        assertEquals("bytes 4999999998-4999999999/5000000000", response.headers[HttpHeaders.ContentRange])
+        assertEquals(expectedOffset, actualOffset)
+        assertArrayEquals("XY".toByteArray(), response.bodyAsBytes())
+    }
