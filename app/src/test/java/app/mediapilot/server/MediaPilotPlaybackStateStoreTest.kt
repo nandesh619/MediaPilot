@@ -34,6 +34,15 @@ class MediaPilotPlaybackStateStoreTest {
         }
     }
 
+    @Test fun playbackMillisParserAcceptsOnlyExactLongIntegers() {
+        assertEquals(1234L, parseIntegralPlaybackMillis(1234))
+        assertEquals(1234L, parseIntegralPlaybackMillis(1234.0))
+        assertNull(parseIntegralPlaybackMillis(1234.5))
+        assertNull(parseIntegralPlaybackMillis(Double.NaN))
+        assertNull(parseIntegralPlaybackMillis("1234"))
+        assertNull(parseIntegralPlaybackMillis(java.math.BigDecimal("9223372036854775808")))
+    }
+
     @Test fun invalidPlaybackPositionIsRejected() {
         val store = MediaPilotPlaybackStateStore(context)
         assertThrows(IllegalArgumentException::class.java) {
