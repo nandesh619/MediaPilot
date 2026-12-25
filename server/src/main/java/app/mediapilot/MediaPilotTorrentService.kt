@@ -168,7 +168,7 @@ class MediaPilotTorrentService : Service() {
                                         currentEngine.snapshots().filter { it.finished }.forEach { snapshot ->
                                             val completed = currentEngine.completedDownload(snapshot.id) ?: return@forEach
                                             val queued = completedImportEnqueuer.enqueue(
-                                                completed.id, completed.name, completed.directory, treeUri
+                                                completed.id, completed.name, completed.directory, treeUri, completed.isNsfw
                                             )
                                             if (queued >= 0) {
                                                 MediaPilotLogStore(this@MediaPilotTorrentService).record("INFO", "IMPORT", "Completed torrent payload queued for verified library import")
@@ -252,7 +252,7 @@ class MediaPilotTorrentService : Service() {
                 val plan = if (parsed.kind == app.mediapilot.library.ParsedMediaKind.UNKNOWN ||
                     parsedTitle == null
                 ) {
-                    MediaImportPlanner.plan(job.relativePath, parsed, emptyList())
+                    MediaImportPlanner.plan(job.relativePath, parsed, emptyList(), isNsfw = job.isNsfw)
                 } else {
                     // Keep valid media jobs pending until a key is configured. This
                     // allows a later Settings update to identify already-imported files.
@@ -262,7 +262,7 @@ class MediaPilotTorrentService : Service() {
                     } else {
                         TmdbMediaType.TV
                     }
-                    val results = client.search(apiKey, parsedTitle, mediaType)
+                    val results = client.search(apiKey, parsedTitle, mediaType, includeAdult = job.isNsfw)
                     val episodes = if (
                         mediaType == TmdbMediaType.TV &&
                         parsed.kind == app.mediapilot.library.ParsedMediaKind.EPISODE
@@ -277,7 +277,7 @@ class MediaPilotTorrentService : Service() {
                     } else {
                         emptyList()
                     }
-                    MediaImportPlanner.plan(job.relativePath, parsed, results, episodes)
+                    MediaImportPlanner.plan(job.relativePath, parsed, results, episodes, isNsfw = job.isNsfw)
                 }
 
                 if (plan.status == MediaImportPlanStatus.READY &&
@@ -340,7 +340,8 @@ class MediaPilotTorrentService : Service() {
                     relativePath = job.relativePath,
                     documentUri = destinationUri,
                     volumeId = job.destinationVolumeId,
-                    availability = CatalogAvailability.AVAILABLE
+                    availability = CatalogAvailability.AVAILABLE,
+                    nsfwClassification = if (job.isNsfw) NsfwClassification.NSFW else NsfwClassification.SAFE
                 ))
                 metadata.put("catalogued", true)
                 importJobStore.updateMetadataJson(job.id, metadata.toString())
