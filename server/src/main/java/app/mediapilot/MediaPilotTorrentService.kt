@@ -107,6 +107,7 @@ class MediaPilotTorrentService : Service() {
             var lastResumeSaveAt = 0L
             var lastImportRecoveryAt = System.currentTimeMillis()
             var healthySince = 0L
+            var lastLoggedEngineDiagnostic = ""
             while (currentCoroutineContext().isActive) {
                 try {
                     currentEngine.start()
@@ -114,6 +115,11 @@ class MediaPilotTorrentService : Service() {
                     healthySince = System.currentTimeMillis()
                     while (currentCoroutineContext().isActive) {
                         val torrents = currentEngine.snapshots()
+                        val newestDiagnostic = currentEngine.diagnostics().firstOrNull().orEmpty()
+                        if (newestDiagnostic.isNotBlank() && newestDiagnostic != lastLoggedEngineDiagnostic) {
+                            MediaPilotLogStore(this@MediaPilotTorrentService).record("WARN", "TORRENT_ENGINE", newestDiagnostic)
+                            lastLoggedEngineDiagnostic = newestDiagnostic
+                        }
                         val activeDownloads = torrents.count { !it.paused && !it.finished }
                         val keepIdle = getSharedPreferences("mediapilot", MODE_PRIVATE)
                             .getBoolean(KEEP_IDLE_SERVICE_PREF, false)
