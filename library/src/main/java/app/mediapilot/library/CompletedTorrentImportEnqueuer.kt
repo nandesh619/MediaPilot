@@ -3,6 +3,7 @@ package app.mediapilot.library
 import android.net.Uri
 import java.io.File
 import java.security.MessageDigest
+import java.nio.file.Files
 
 /**
  * Creates durable SAF import jobs for every regular file in a completed torrent's
@@ -26,9 +27,14 @@ class CompletedTorrentImportEnqueuer(
         require(destinationTreeUri.toString().isNotBlank()) { "Library destination is required." }
 
         val root = safeSegment(torrentName).ifBlank { torrentId }
+        val canonicalRoot = sourceDirectory.canonicalFile.toPath()
         val files = sourceDirectory.walkTopDown()
-            .onEnter { it == sourceDirectory || !it.name.startsWith(".") }
-            .filter { it.isFile && it.canRead() && !it.name.startsWith(".") }
+            .onEnter { it == sourceDirectory || (!Files.isSymbolicLink(it.toPath()) && !it.name.startsWith(".")) }
+            .filter { file ->
+                file.isFile && file.canRead() && !file.name.startsWith(".") &&
+                    !Files.isSymbolicLink(file.toPath()) &&
+                    runCatching { file.canonicalFile.toPath().startsWith(canonicalRoot) }.getOrDefault(false)
+            }
             .sortedBy { it.relativeTo(sourceDirectory).invariantSeparatorsPath }
             .toList()
         require(files.isNotEmpty()) { "Completed torrent contains no readable files." }

@@ -24,7 +24,7 @@ interface ImportJobRepository {
         lastError: String? = null,
         destinationUri: String? = null
     ): Boolean
-    fun incrementAttemptAndRetry(id: String, expected: ImportJobState): Boolean
+    fun incrementAttemptAndRetry(id: String, expected: ImportJobState, lastError: String? = null): Boolean
 }
 
 fun interface ImportStorageInspector {
@@ -111,7 +111,7 @@ class ImportRecoveryCoordinator(
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
-                        store.incrementAttemptAndRetry(current.id, ImportJobState.COPYING)
+                        store.incrementAttemptAndRetry(current.id, ImportJobState.COPYING, error.message ?: error.javaClass.simpleName)
                         failed++
                         return@forEach
                     }
@@ -148,7 +148,7 @@ class ImportRecoveryCoordinator(
                             needsReview++
                         }
                         SafMoveStatus.COPY_FAILED -> {
-                            store.incrementAttemptAndRetry(current.id, ImportJobState.COPYING)
+                            store.incrementAttemptAndRetry(current.id, ImportJobState.COPYING, result.detail)
                             failed++
                         }
                     }

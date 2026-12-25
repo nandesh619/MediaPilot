@@ -193,7 +193,7 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
         return recovered
     }
 
-    override fun incrementAttemptAndRetry(id: String, expected: ImportJobState): Boolean {
+    override fun incrementAttemptAndRetry(id: String, expected: ImportJobState, lastError: String?): Boolean {
         require(ImportJobStateMachine.canTransition(expected, ImportJobState.RETRY_PENDING))
         val db = writableDatabase
         db.beginTransaction()
@@ -202,10 +202,16 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
                 arrayOf(id, expected.name), null, null, null).use {
                 if (it.moveToFirst()) it.getInt(0) else return false
             }
+            val nextAttempt = current + 1
+            val nextState = if (nextAttempt >= MAX_AUTOMATIC_ATTEMPTS) {
+                ImportJobState.NEEDS_REVIEW
+            } else {
+                ImportJobState.RETRY_PENDING
+            }
             val values = ContentValues().apply {
-                put("state", ImportJobState.RETRY_PENDING.name)
-                put("attempt_count", current + 1)
-                putNull("last_error")
+                put("state", nextState.name)
+                put("attempt_count", nextAttempt)
+                put("last_error", lastError ?: "Import attempt $nextAttempt failed.")
                 put("updated_at", System.currentTimeMillis())
             }
             val changed = db.update(TABLE, values, "id = ? AND state = ?", arrayOf(id, expected.name)) == 1
@@ -264,6 +270,7 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
     }
 
     companion object {
+        private const val MAX_AUTOMATIC_ATTEMPTS = 5
         private const val DATABASE_NAME = "mediapilot_import_jobs.db"
         private const val DATABASE_VERSION = 3
         private const val TABLE = "import_jobs"

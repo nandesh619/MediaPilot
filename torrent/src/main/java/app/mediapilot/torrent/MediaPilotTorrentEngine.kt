@@ -74,9 +74,9 @@ class MediaPilotTorrentEngine(
 ) {
     private val sessionMutex = Mutex()
     @Volatile private var started = false
-    private val restoreFailures = mutableMapOf<String, String>()
+    private val restoreFailures = ConcurrentHashMap<String, String>()
     private data class ProgressMark(val bytes: Long, val changedAt: Long)
-    private val progressMarks = mutableMapOf<String, ProgressMark>()
+    private val progressMarks = ConcurrentHashMap<String, ProgressMark>()
     private val diagnosticLines = java.util.concurrent.ConcurrentLinkedDeque<String>()
     @Volatile private var shutdownResumeLatch: CountDownLatch? = null
     private val shutdownResumePending = ConcurrentHashMap.newKeySet<String>()
@@ -105,7 +105,7 @@ class MediaPilotTorrentEngine(
         override fun alert(alert: Alert<*>) {
             if (alert is SaveResumeDataAlert) {
                 try {
-                    val id = alert.handle().infoHash().toHex()
+                    val id = alert.handle().infoHash().toHex().lowercase()
                     val bytes = AddTorrentParams.writeResumeData(alert.params()).bencode()
                     resumeStore.save(id, bytes)
                     restoreFailures.remove(id)
@@ -116,7 +116,7 @@ class MediaPilotTorrentEngine(
                     runCatching { finishShutdownResume(alert.handle().infoHash().toHex()) }
                 }
             } else if (alert is SaveResumeDataFailedAlert) {
-                val id = runCatching { alert.handle().infoHash().toHex() }.getOrNull()
+                val id = runCatching { alert.handle().infoHash().toHex().lowercase() }.getOrNull()
                 val detail = alert.error().message()
                 recordDiagnostic("Resume data failed · " + alert.torrentName() + " · " + detail)
                 if (id != null) finishShutdownResume(id)
@@ -144,6 +144,7 @@ class MediaPilotTorrentEngine(
                     session.addListener(resumeAlertListener)
                     started = true
                 } catch (startupFailure: Exception) {
+                    runCatching { session.removeListener(resumeAlertListener) }
                     try {
                         session.stop()
                     } catch (cleanupFailure: Exception) {
@@ -163,6 +164,7 @@ class MediaPilotTorrentEngine(
                 val persistedEntries = try {
                     queueStore.load()
                 } catch (failure: Exception) {
+                    runCatching { session.removeListener(resumeAlertListener) }
                     try {
                         session.stop()
                     } finally {
@@ -245,7 +247,7 @@ class MediaPilotTorrentEngine(
                         }
                         if (entry.paused) {
                             session.torrentHandles.firstOrNull {
-                                it.infoHash().toHex().equals(canonicalId, true)
+                                it.isValid && it.infoHash().toHex().equals(canonicalId, true)
                             }?.let { restored ->
                                 restored.unsetFlags(TorrentFlags.AUTO_MANAGED)
                                 restored.pause()
@@ -318,10 +320,10 @@ class MediaPilotTorrentEngine(
     suspend fun snapshots(): List<TorrentSnapshot> = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             if (!started) return@withLock emptyList()
-            session.torrentHandles.mapNotNull { handle ->
+            val activeSnapshots = session.torrentHandles.mapNotNull { handle ->
                 if (!handle.isValid) return@mapNotNull null
                 val status = handle.status(TorrentHandle.QUERY_NAME)
-                val id = handle.infoHash().toHex()
+                val id = handle.infoHash().toHex().lowercase().lowercase().lowercase()
                 val flags = status.flags()
                 val pausedFlag = flags.and_(TorrentFlags.PAUSED).nonZero()
                 val autoManaged = flags.and_(TorrentFlags.AUTO_MANAGED).nonZero()
@@ -359,6 +361,27 @@ class MediaPilotTorrentEngine(
                     error = restoreFailures[id]
                 )
             }
+            val activeIds = activeSnapshots.mapTo(mutableSetOf()) { it.id.lowercase() }
+            val failedQueueSnapshots = queueStore.load().mapNotNull { entry ->
+                val id = entry.id.lowercase()
+                val failure = restoreFailures[id] ?: return@mapNotNull null
+                if (id in activeIds) return@mapNotNull null
+                TorrentSnapshot(
+                    id = id,
+                    name = "Restore failed · $id",
+                    progress = 0f,
+                    downloadedBytes = 0L,
+                    totalBytes = 0L,
+                    downloadRate = 0L,
+                    uploadRate = 0L,
+                    peers = 0,
+                    paused = entry.paused,
+                    finished = false,
+                    state = TorrentState.ERROR,
+                    error = failure
+                )
+            }
+            activeSnapshots + failedQueueSnapshots
         }
     }
 
@@ -482,11 +505,11 @@ class MediaPilotTorrentEngine(
             val handle = findHandleLocked(id) ?: return@withLock false
             if (deleteFiles) {
                 session.remove(handle, SessionHandle.DELETE_FILES)
-                resumeStore.delete(id)
             } else {
                 session.remove(handle)
             }
             queueStore.remove(id)
+            resumeStore.delete(id)
             restoreFailures.remove(id)
             progressMarks.remove(id)
             true
@@ -520,7 +543,7 @@ class MediaPilotTorrentEngine(
                     shutdownResumeLatch = latch
                     shutdownResumePending.clear()
                     handles.forEach { handle ->
-                        val id = runCatching { handle.infoHash().toHex() }.getOrNull()
+                        val id = runCatching { handle.infoHash().toHex().lowercase() }.getOrNull()
                         if (id == null) {
                             latch.countDown()
                         } else {
@@ -544,6 +567,7 @@ class MediaPilotTorrentEngine(
                 } finally {
                     shutdownResumePending.clear()
                     shutdownResumeLatch = null
+                    runCatching { session.removeListener(resumeAlertListener) }
                     try {
                         session.stop()
                     } catch (shutdownFailure: Exception) {

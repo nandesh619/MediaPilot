@@ -37,9 +37,10 @@ class SafMediaFileMover(private val context: Context) : ImportFileMover {
             val sourceDigest = try { digestFile(sourceFile) } catch (error: Exception) {
                 return@withContext SafMoveResult(SafMoveStatus.COPY_FAILED, detail = error.message ?: "Could not read source.")
             }
+            // The initial digest is authoritative; subsequent checks use the file snapshot.
+            // This avoids rereading multi-gigabyte sources several extra times during one move.
             val sourceStillMatches = {
-                sourceSnapshotUnchanged(sourceFile, sourceLength, sourceModifiedAt) &&
-                    runCatching { MessageDigest.isEqual(sourceDigest, digestFile(sourceFile)) }.getOrDefault(false)
+                sourceSnapshotUnchanged(sourceFile, sourceLength, sourceModifiedAt)
             }
 
             val root = try { DocumentFile.fromTreeUri(context, destinationTreeUri) } catch (_: RuntimeException) { null }
@@ -102,7 +103,7 @@ class SafMediaFileMover(private val context: Context) : ImportFileMover {
                 }
             }
             if (temp == null) {
-                temp = try { parent.createFile(mimeType(fileName), tempName) } catch (_: RuntimeException) { null }
+                temp = try { parent.createFile("application/octet-stream", tempName) } catch (_: RuntimeException) { null }
                     ?: return@withContext SafMoveResult(SafMoveStatus.DESTINATION_UNAVAILABLE, detail = "Could not create temporary destination file.")
                 try {
                     FileInputStream(sourceFile).use { input ->

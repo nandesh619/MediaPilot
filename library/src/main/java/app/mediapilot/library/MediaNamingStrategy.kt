@@ -51,7 +51,13 @@ object MediaNamingStrategy {
         require(cleaned.isNotBlank() && cleaned != "." && cleaned != "..") {
             "Media name is empty or invalid."
         }
-        return cleaned
+        // Keep individual path segments comfortably below common 255-byte limits.
+        val bounded = StringBuilder()
+        for (character in cleaned) {
+            if ((bounded.toString() + character).toByteArray(Charsets.UTF_8).size > 180) break
+            bounded.append(character)
+        }
+        return bounded.toString().trim().trimEnd('.')
     }
 
     private fun safeExtension(value: String): String {
