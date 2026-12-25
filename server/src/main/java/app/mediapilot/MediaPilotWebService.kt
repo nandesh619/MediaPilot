@@ -84,6 +84,13 @@ class MediaPilotWebService : Service() {
         }
 
         startForeground(NOTIFICATION_ID, buildNotification())
+        val tokenPrefs = getSharedPreferences("mediapilot", MODE_PRIVATE)
+        if (tokenPrefs.getString(TOKEN_PREF, null).isNullOrBlank()) {
+            val generated = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(java.security.SecureRandom().generateSeed(32))
+            tokenPrefs.edit().putString(TOKEN_PREF, generated).apply()
+            MediaPilotLogStore(this).record("INFO", "WEB_SERVER", "Owner access token generated")
+        }
         MediaPilotLogStore(this).record("INFO", "WEB_SERVER", "Starting local web server")
         if (server == null) {
             server = runCatching { MediaPilotServerRuntime(PORT).start {
