@@ -3,7 +3,6 @@ package app.mediapilot.server
 import io.ktor.client.request.get
 import io.ktor.client.request.head
 import io.ktor.client.request.header
-import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -48,7 +47,7 @@ class MediaPilotMediaStreamRoutesTest {
         assertEquals(HttpStatusCode.OK, response.status)
         assertEquals("bytes", response.headers[HttpHeaders.AcceptRanges])
         assertEquals(payload.size.toString(), response.headers[HttpHeaders.ContentLength])
-        assertArrayEquals(payload, response.bodyAsBytes())
+        assertArrayEquals(payload, response.bodyAsText().toByteArray())
     }
 
     @Test fun rangeGetStreamsOnlyRequestedBytes() = testApplication {
@@ -100,7 +99,6 @@ class MediaPilotMediaStreamRoutesTest {
         assertEquals(HttpStatusCode.NotFound, response.status)
         assertTrue(response.bodyAsText().contains("LIBRARY_ITEM_NOT_FOUND"))
     }
-}
 
     @Test fun restrictedCatalogueItemIsIndistinguishableFromMissingItem() = testApplication {
         application { routing { mediaStreamRoutes(resolver()) } }
@@ -124,14 +122,14 @@ class MediaPilotMediaStreamRoutesTest {
         }
         assertEquals(HttpStatusCode.PartialContent, openEnded.status)
         assertEquals("bytes 7-9/10", openEnded.headers[HttpHeaders.ContentRange])
-        assertArrayEquals("789".toByteArray(), openEnded.bodyAsBytes())
+        assertArrayEquals("789".toByteArray(), openEnded.bodyAsText().toByteArray())
 
         val suffix = client.get("/api/v1/library/movie-1/stream") {
             header(HttpHeaders.Range, "bytes=-3")
         }
         assertEquals(HttpStatusCode.PartialContent, suffix.status)
         assertEquals("bytes 7-9/10", suffix.headers[HttpHeaders.ContentRange])
-        assertArrayEquals("789".toByteArray(), suffix.bodyAsBytes())
+        assertArrayEquals("789".toByteArray(), suffix.bodyAsText().toByteArray())
     }
 
     @Test fun malformedAndMultipleRangesAreRejected() = testApplication {
