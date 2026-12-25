@@ -652,6 +652,7 @@ class MediaPilotWebService : Service() {
                             val resolution = body.optString("resolution")
                             val language = body.optString("language")
                             val originalLanguage = body.optString("original_language").takeIf { it.isNotBlank() }
+                            var isNsfwDownload = body.optString("category").equals("nsfw", ignoreCase = true)
                             var year = body.optString("year").toIntOrNull()
                             val rawCategory = body.optString("category").ifBlank { type }
                             val principal = resolvePrincipal(call) ?: return@post
@@ -677,6 +678,7 @@ class MediaPilotWebService : Service() {
                                     return@post
                                 }
                                 title = metadata.canonicalTitle
+                                isNsfwDownload = metadata.adult || isNsfwDownload
                                 if (metadata.year != null) year = metadata.year
                             }
                             val category = IndexerCategory.fromApi(rawCategory)
@@ -737,7 +739,7 @@ class MediaPilotWebService : Service() {
                                 }
                             val torrentId = MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use { ownership ->
                                 ownership.withResourceLock {
-                                    val addedId = engine.addMagnet(best.result.magnetUri!!, File(filesDir, "downloads"))
+                                    val addedId = engine.addMagnet(best.result.magnetUri!!, File(filesDir, "downloads"), isNsfw = isNsfwDownload)
                                     ownership.assignLocked(addedId, OwnedResourceType.DOWNLOAD, principal.userId)
                                     addedId
                                 }
@@ -772,8 +774,16 @@ class MediaPilotWebService : Service() {
                                     call.respond(HttpStatusCode.ServiceUnavailable, "Torrent service is starting. Try again shortly.")
                                     return@post
                                 }
-                            engine.addMagnet(magnet, File(filesDir, "downloads"))
-                            call.respondText(JSONObject().put("status", "added").toString(), ContentType.Application.Json)
+                            val principal = resolvePrincipal(call)
+                                ?: run { respondApiError(call, HttpStatusCode.Unauthorized, "UNAUTHORIZED", "A valid account session is required"); return@post }
+                            val isNsfw = body.optBoolean("is_nsfw", false)
+                            val torrentId = engine.addMagnet(magnet, File(filesDir, "downloads"), isNsfw = isNsfw)
+                            MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use { ownership ->
+                                ownership.withResourceLock {
+                                    ownership.assignLocked(torrentId, OwnedResourceType.DOWNLOAD, principal.userId)
+                                }
+                            }
+                            call.respondText(JSONObject().put("status", "added").put("id", torrentId).toString(), ContentType.Application.Json)
                         } catch (error: Exception) {
                             call.respond(HttpStatusCode.BadGateway, error.message ?: "Could not add download")
                         }
