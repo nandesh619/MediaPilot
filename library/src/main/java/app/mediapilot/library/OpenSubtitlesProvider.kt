@@ -59,7 +59,7 @@ class OpenSubtitlesProvider(
         }
         val body = request("GET", url, null, authenticated = bearerToken != null)
         val data = JSONObject(body).optJSONArray("data") ?: JSONArray()
-        buildList {
+        return buildList {
             for (i in 0 until data.length()) {
                 val item = data.optJSONObject(i) ?: continue
                 val attributes = item.optJSONObject("attributes") ?: continue
