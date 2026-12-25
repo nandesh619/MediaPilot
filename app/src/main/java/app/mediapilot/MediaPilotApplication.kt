@@ -15,7 +15,7 @@ class MediaPilotApplication : Application() {
                 logs.record(
                     "FATAL",
                     "CRASH",
-                    "Uncaught exception on thread ${thread.name}: ${failure.javaClass.name}: ${failure.message ?: "no message"}"
+                    "Uncaught exception on thread ${thread.name}: ${failure.javaClass.name}: "uncaught exception""
                 )
             }
             if (previous != null) previous.uncaughtException(thread, failure)
