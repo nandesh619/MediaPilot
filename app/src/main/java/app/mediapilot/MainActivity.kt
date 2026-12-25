@@ -193,7 +193,7 @@ private fun HeadlessServerControls(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Server access token", fontWeight = FontWeight.Medium)
+            Text("Owner / server access token", fontWeight = FontWeight.Medium)
             Text(if (revealToken) accessToken.ifBlank { "Token will be created when server starts" } else if (accessToken.isBlank()) "Token will be created when server starts" else "••••••••••••••••••••••••")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { revealToken = !revealToken }, enabled = accessToken.isNotBlank()) { Text(if (revealToken) "Hide" else "Reveal") }
@@ -234,7 +234,29 @@ private fun HeadlessServerControls(
                 style = MaterialTheme.typography.bodyMedium
             )
             Text("Open this address from a device on the same network.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val ipAddress = address.removePrefix("http://").substringBefore(":")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("MediaPilot IP address", ipAddress))
+                    Toast.makeText(context, "IP address copied", Toast.LENGTH_SHORT).show()
+                }, enabled = ipAddress != "Device IP unavailable") { Text("Copy IP") }
+                Button(onClick = {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_SUBJECT, "MediaPilot server IP")
+                        .putExtra(Intent.EXTRA_TEXT, "MediaPilot server IP: $ipAddress\nDashboard: $address")
+                    context.startActivity(Intent.createChooser(send, "Share server IP"))
+                }, enabled = ipAddress != "Device IP unavailable") { Text("Share IP") }
+                Button(onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("MediaPilot dashboard URL", address))
+                    Toast.makeText(context, "Dashboard URL copied", Toast.LENGTH_SHORT).show()
+                }, enabled = webRunning) { Text("Copy URL") }
+            }
         }
+
+        TmdbApiSettings()
+        LibraryStorageSettings()
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = onStart, enabled = !enabled) { Text("Start") }
