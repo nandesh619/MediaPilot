@@ -2,6 +2,12 @@ package app.mediapilot
 
 import android.Manifest
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.TrafficStats
+import android.widget.Toast
+import java.util.Locale
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -104,13 +110,47 @@ private fun HeadlessServerControls(
     var webRunning by remember { mutableStateOf(prefs.getBoolean(MediaPilotWebService.RUNNING_PREF, false)) }
     var torrentReady by remember { mutableStateOf(MediaPilotTorrentService.engine != null) }
     var address by remember { mutableStateOf(localDashboardAddress()) }
+    var accessToken by remember { mutableStateOf(prefs.getString(MediaPilotWebService.TOKEN_PREF, null).orEmpty()) }
+    var revealToken by remember { mutableStateOf(false) }
+    var appRam by remember { mutableStateOf(0L) }
+    var totalRam by remember { mutableStateOf(0L) }
+    var availableRam by remember { mutableStateOf(0L) }
+    var cpuPercent by remember { mutableStateOf<Double?>(null) }
+    var rxBytes by remember { mutableStateOf(0L) }
+    var txBytes by remember { mutableStateOf(0L) }
+    var rxRate by remember { mutableStateOf(0L) }
+    var txRate by remember { mutableStateOf(0L) }
+    var previousRx by remember { mutableStateOf(TrafficStats.getUidRxBytes(android.os.Process.myUid()).coerceAtLeast(0L)) }
+    var previousTx by remember { mutableStateOf(TrafficStats.getUidTxBytes(android.os.Process.myUid()).coerceAtLeast(0L)) }
+    var previousSample by remember { mutableStateOf(System.currentTimeMillis()) }
+    var previousCpu by remember { mutableStateOf<CpuSample?>(null) }
 
     LaunchedEffect(Unit) {
         while (true) {
             webRunning = prefs.getBoolean(MediaPilotWebService.RUNNING_PREF, false)
             torrentReady = MediaPilotTorrentService.engine != null
             address = localDashboardAddress()
+            accessToken = prefs.getString(MediaPilotWebService.TOKEN_PREF, null).orEmpty()
             enabled = webRunning || torrentReady
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val mi = android.app.ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            totalRam = mi.totalMem
+            availableRam = mi.availMem
+            val rt = Runtime.getRuntime()
+            appRam = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
+            cpuPercent = readCpuSample()?.let { now ->
+                val old = previousCpu
+                previousCpu = now
+                if (old == null || now.total <= old.total) null else
+                    ((1.0 - (now.idle - old.idle).toDouble() / (now.total - old.total)) * 100.0).coerceIn(0.0, 100.0)
+            }
+            val rx = TrafficStats.getUidRxBytes(android.os.Process.myUid()).coerceAtLeast(0L)
+            val tx = TrafficStats.getUidTxBytes(android.os.Process.myUid()).coerceAtLeast(0L)
+            val elapsed = (System.currentTimeMillis() - previousSample).coerceAtLeast(1L)
+            rxRate = ((rx - previousRx).coerceAtLeast(0L) * 1000L) / elapsed
+            txRate = ((tx - previousTx).coerceAtLeast(0L) * 1000L) / elapsed
+            rxBytes = rx; txBytes = tx; previousRx = rx; previousTx = tx; previousSample = System.currentTimeMillis()
             delay(1_500)
         }
     }
@@ -153,6 +193,39 @@ private fun HeadlessServerControls(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Server access token", fontWeight = FontWeight.Medium)
+            Text(if (revealToken) accessToken.ifBlank { "Token will be created when server starts" } else if (accessToken.isBlank()) "Token will be created when server starts" else "••••••••••••••••••••••••")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { revealToken = !revealToken }, enabled = accessToken.isNotBlank()) { Text(if (revealToken) "Hide" else "Reveal") }
+                Button(onClick = {
+                    if (accessToken.isNotBlank()) {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("MediaPilot server token", accessToken))
+                        Toast.makeText(context, "Access token copied", Toast.LENGTH_SHORT).show()
+                    }
+                }, enabled = accessToken.isNotBlank()) { Text("Copy") }
+                Button(onClick = {
+                    if (accessToken.isNotBlank()) {
+                        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_SUBJECT, "MediaPilot server access")
+                            .putExtra(Intent.EXTRA_TEXT, "MediaPilot dashboard: " + address + "\nAccess token: " + accessToken)
+                        context.startActivity(Intent.createChooser(send, "Share server access"))
+                    }
+                }, enabled = accessToken.isNotBlank()) { Text("Share") }
+            }
+            Text("Treat this token like a password. Anyone with it can access your server.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Server usage", fontWeight = FontWeight.Medium)
+            Text("App RAM: " + formatBytes(appRam))
+            Text("Device RAM: " + formatBytes(totalRam - availableRam) + " used / " + formatBytes(totalRam) + " total")
+            Text("CPU: " + (cpuPercent?.let { String.format(Locale.US, "%.1f%%", it) } ?: "Measuring…"))
+            Text("Network received: " + formatBytes(rxBytes) + " · " + formatBytes(rxRate) + "/s")
+            Text("Network sent: " + formatBytes(txBytes) + " · " + formatBytes(txRate) + "/s")
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Dashboard address", fontWeight = FontWeight.Medium)
             Text(
                 if (webRunning) address else "Start the server to open the dashboard",
@@ -180,4 +253,23 @@ private fun localDashboardAddress(): String {
             ?.hostAddress
     }.getOrNull() ?: "Device IP unavailable"
     return if (host == "Device IP unavailable") host else "http://$host:8787"
+}
+
+
+private data class CpuSample(val idle: Long, val total: Long)
+
+private fun readCpuSample(): CpuSample? = runCatching {
+    val fields = java.io.File("/proc/stat").bufferedReader().use { it.readLine() }.trim().split(Regex("\\s+"))
+    if (fields.firstOrNull() != "cpu" || fields.size < 5) return null
+    val values = fields.drop(1).map { it.toLong() }
+    CpuSample(values[3] + values.getOrElse(4) { 0L }, values.take(8).sum())
+}.getOrNull()
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val units = listOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var index = -1
+    do { value /= 1024.0; index++ } while (value >= 1024.0 && index < units.lastIndex)
+    return String.format(Locale.US, "%.1f %s", value, units[index])
 }
