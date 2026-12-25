@@ -52,7 +52,7 @@ Clients should branch on `error.code`, not parse the message. HTTP status codes 
 | GET / POST | `/api/v1/admin/users` | Root | List or create users |
 | PATCH | `/api/v1/admin/users/{id}/access` | Root | Update enabled and NSFW permission |
 | DELETE | `/api/v1/admin/users/{id}` | Root | Delete a non-Root account |
-| GET | `/api/v1/health` | Authorized | Server and torrent-engine health |
+| GET | `/api/v1/health` | Authorized | Server and torrent-engine health |\n| GET | `/api/v1/search?q=...&type=movie\\|tv` | Authorized | Search TMDB; adult results remain permission-filtered |\n| GET | `/api/v1/metadata/{type}/{id}` | Authorized | Read metadata for one movie or TV item |\n| GET / PUT | `/api/v1/playback/{id}` | Authorized, NSFW-filtered | Read or update per-user playback state |
 | GET | `/api/v1/settings` | Root | Read server-wide release defaults |
 | PUT | `/api/v1/settings` | Root | Save server-wide release defaults |
 | GET | `/api/v1/storage` | Root | Read library and download storage availability |
@@ -154,3 +154,10 @@ Existing discovery endpoints under `/api/*` remain available for the current web
 ```
 
 Resolution must be one of `2160p`, `1080p`, `720p`, `576p`, or `480p`. Audio language must be `English` or `Hindi`. This is the companion-language preference for other foreign-language titles. The release matcher applies title-aware rules: English titles prefer English (English + Hindi ranks highest); Korean titles prefer English or Hindi, with Korean as fallback; South Indian titles prefer original + Hindi, then original; other foreign titles prefer original + the selected companion language. Invalid values return a machine-readable v1 error. Values are stored on the Android host and shared across browser clients. Users can still override resolution and companion language for an individual title.
+
+
+## Transport and token lifecycle
+
+The Android host currently binds to the local network over HTTP on port 8787. This is a trusted-LAN-only deployment assumption, not transport encryption. Do not expose or port-forward this service to the public internet or use it on an untrusted Wi-Fi network. Bearer credentials can be observed by a network attacker on an untrusted network; TLS or a secure pairing/tunnel layer is required before such use.
+
+Session tokens are random, returned only at login or rotation, and persisted server-side only as SHA-256 fingerprints. Rotation is atomic: the old token is revoked in the same database transaction that creates its replacement. Logout, account disable and account deletion revoke sessions. Clients should rotate before expiry and discard the old token as soon as the replacement is received.

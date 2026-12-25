@@ -166,6 +166,66 @@ class MediaPilotAccountStore(context: Context) :
             arrayOf(MediaPilotCredentialSecurity.fingerprintSessionToken(token))) == 1
     }
 
+    /**
+     * Atomically invalidates the presented bearer token and issues its replacement.
+     * The old token cannot be reused after a successful rotation, including across
+     * concurrent requests.
+     */
+    @Synchronized
+    fun rotateSession(token: String, now: Long = System.currentTimeMillis()): Pair<MediaPilotSession, String>? {
+        if (token.isBlank()) return null
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val oldHash = MediaPilotCredentialSecurity.fingerprintSessionToken(token)
+            val active = db.rawQuery(
+                """SELECT s.id AS session_id, s.created_at AS session_created_at,
+                    s.expires_at AS session_expires_at, a.*
+                    FROM sessions s JOIN accounts a ON a.id = s.account_id
+                    WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?""".trimIndent(),
+                arrayOf(oldHash, now.toString())
+            ).use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val account = cursor.toAccount()
+                    if (!account.enabled) null else MediaPilotSession(
+                        cursor.getString(cursor.getColumnIndexOrThrow("session_id")),
+                        account,
+                        cursor.getLong(cursor.getColumnIndexOrThrow("session_created_at")),
+                        cursor.getLong(cursor.getColumnIndexOrThrow("session_expires_at"))
+                    )
+                } else null
+            } ?: return null
+
+            val revoked = db.update(
+                "sessions",
+                ContentValues().apply { put("revoked_at", now) },
+                "id = ? AND revoked_at IS NULL",
+                arrayOf(active.id)
+            )
+            if (revoked != 1) return null
+
+            val replacementToken = MediaPilotCredentialSecurity.newSessionToken()
+            val replacement = MediaPilotSession(
+                id = UUID.randomUUID().toString(),
+                account = active.account,
+                createdAt = now,
+                expiresAt = now + DEFAULT_SESSION_LIFETIME
+            )
+            db.insertOrThrow("sessions", null, ContentValues().apply {
+                put("id", replacement.id)
+                put("account_id", active.account.id)
+                put("token_hash", MediaPilotCredentialSecurity.fingerprintSessionToken(replacementToken))
+                put("created_at", replacement.createdAt)
+                put("expires_at", replacement.expiresAt)
+                putNull("revoked_at")
+            })
+            db.setTransactionSuccessful()
+            return replacement to replacementToken
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     @Synchronized
     fun updateAccountAccess(accountId: String, enabled: Boolean, nsfwAllowed: Boolean): Boolean {
         val db = writableDatabase

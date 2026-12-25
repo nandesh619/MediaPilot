@@ -60,4 +60,44 @@ class MediaPilotAccountSessionLifecycleTest {
             context.deleteDatabase("mediapilot_accounts.db")
         }
     }
+
+    @Test fun rotatingSessionAtomicallyRevokesOldTokenAndIssuesUsableReplacement() {
+        val store = newStore()
+        try {
+            val account = store.createAccount(
+                "diana", "Diana", MediaPilotRole.NORMAL_USER, "test-password".toCharArray()
+            )
+            val (_, originalToken) = store.createSession(account.id)
+
+            val rotated = store.rotateSession(originalToken)
+            assertNotNull(rotated)
+            val (replacementSession, replacementToken) = rotated!!
+
+            assertEquals(account.id, replacementSession.account.id)
+            assertNull(store.resolveSession(originalToken))
+            assertEquals(account.id, store.resolveSession(replacementToken)?.account?.id)
+            assertNull(store.rotateSession(originalToken))
+        } finally {
+            store.close()
+            context.deleteDatabase("mediapilot_accounts.db")
+        }
+    }
+
+    @Test fun rotatingExpiredOrRevokedSessionFailsWithoutIssuingToken() {
+        val store = newStore()
+        try {
+            val account = store.createAccount(
+                "elena", "Elena", MediaPilotRole.NORMAL_USER, "test-password".toCharArray()
+            )
+            val (_, expiredToken) = store.createSession(account.id, lifetimeMillis = 60_000L)
+            assertNull(store.rotateSession(expiredToken, now = System.currentTimeMillis() + 60_001L))
+
+            val (_, revokedToken) = store.createSession(account.id)
+            assertTrue(store.revokeSession(revokedToken))
+            assertNull(store.rotateSession(revokedToken))
+        } finally {
+            store.close()
+            context.deleteDatabase("mediapilot_accounts.db")
+        }
+    }
 }
