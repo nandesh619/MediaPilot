@@ -19,6 +19,27 @@ internal fun parseIntegralPlaybackMillis(value: Any?): Long? {
     }
 }
 
+internal data class MediaPilotPlaybackRequest(
+    val status: MediaPilotPlaybackStatus,
+    val positionMs: Long,
+    val durationMs: Long
+)
+
+/** Validates the complete playback PUT payload before the route touches storage. */
+internal fun parseMediaPilotPlaybackRequest(body: JSONObject?): MediaPilotPlaybackRequest? {
+    body ?: return null
+    val status = when (body.opt("status") as? String ?: return null) {
+        "playing" -> MediaPilotPlaybackStatus.PLAYING
+        "paused" -> MediaPilotPlaybackStatus.PAUSED
+        "stopped" -> MediaPilotPlaybackStatus.STOPPED
+        else -> return null
+    }
+    val position = parseIntegralPlaybackMillis(body.opt("position_ms")) ?: return null
+    val duration = parseIntegralPlaybackMillis(body.opt("duration_ms")) ?: return null
+    if (position < 0L || duration < 0L || position > duration) return null
+    return MediaPilotPlaybackRequest(status, position, duration)
+}
+
 data class MediaPilotPlaybackState(
     val mediaId: String,
     val status: MediaPilotPlaybackStatus,
