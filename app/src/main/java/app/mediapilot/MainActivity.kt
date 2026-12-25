@@ -113,6 +113,7 @@ private fun HeadlessServerControls(
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("mediapilot", android.content.Context.MODE_PRIVATE) }
     var enabled by remember { mutableStateOf(true) }
+    var autoStart by remember { mutableStateOf(prefs.getBoolean(MediaPilotBootReceiver.AUTO_START_PREF, true)) }
     var webRunning by remember { mutableStateOf(prefs.getBoolean(MediaPilotWebService.RUNNING_PREF, false)) }
     var torrentReady by remember { mutableStateOf(MediaPilotTorrentService.engine != null) }
     var address by remember { mutableStateOf(localDashboardAddress()) }
@@ -224,6 +225,28 @@ private fun HeadlessServerControls(
         }
         ControlPanelCard {
             Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                Text("Server persistence",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Start server after reboot")
+                        Text(if (autoStart) "Enabled · services restore after device restart and app update" else "Disabled · start the server manually", color=Color(0xFFA1A1AA), style=MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked=autoStart,onCheckedChange={ value ->
+                        autoStart=value
+                        prefs.edit().putBoolean(MediaPilotBootReceiver.AUTO_START_PREF,value).apply()
+                        MediaPilotLogStore(context).record("INFO","BOOT","Automatic server startup ${if(value) "enabled" else "disabled"}")
+                    })
+                }
+                Text("Android battery settings",style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold)
+                Text("Set MediaPilot to Unrestricted / allow background activity in your device settings. Realme may also have an Auto-launch control.",color=Color(0xFFA1A1AA),style=MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick={
+                    runCatching {
+                        context.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }.onFailure {
+                        Toast.makeText(context,"Could not open battery settings",Toast.LENGTH_SHORT).show()
+                    }
+                },modifier=Modifier.fillMaxWidth()) { Text("Open battery optimization settings") }
+                androidx.compose.material3.HorizontalDivider(color=Color(0xFF343438))
                 Text("Settings & diagnostics",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
                 Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.SpaceBetween) {
                     Column(Modifier.weight(1f)) {
