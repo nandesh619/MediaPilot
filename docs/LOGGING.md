@@ -4,7 +4,7 @@ MediaPilot stores a bounded local event journal in the app's no-backup internal 
 
 ### Recorded events
 
-- HTTP API method, route path, response status and elapsed time. Routes are categorized as SECURITY, PROVIDER, DOWNLOAD, IMPORT, STORAGE, PLAYBACK, STREAMING, MONITOR or general HTTP. Query strings, authorization headers and request bodies are deliberately excluded.
+- HTTP API method, route path, response status and elapsed time. Routes are categorized as SECURITY, PROVIDER, DOWNLOAD, IMPORT, STORAGE, LIBRARY, PLAYBACK, STREAMING, MONITOR or general HTTP. Query strings, authorization headers and request bodies are deliberately excluded.
 - Application process and launcher activity startup, uncaught fatal exceptions, and web-server start/stop requests.
 - Wanted-title and RSS background worker start/completion/failure, plus import recovery, media identification and catalogue registration.
 - Web and torrent foreground-service lifecycle.
