@@ -19,8 +19,8 @@ class MediaPilotLogFormattingTest {
         assertTrue(safe.contains("Bearer [redacted]"))
         assertTrue(!safe.contains("secret"))
         assertTrue(!safe.contains("private-token"))
-        val oneLine = sanitizeMediaPilotLogMessage("first\\nsecond\\tthird")
-        assertTrue(!oneLine.contains("\\n"))
-        assertTrue(!oneLine.contains("\\t"))
+        val oneLine = sanitizeMediaPilotLogMessage("first\nsecond\tthird")
+        assertTrue(!oneLine.contains("\n"))
+        assertTrue(!oneLine.contains("\t"))
     }
 }
