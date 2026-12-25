@@ -88,7 +88,6 @@ private suspend fun respondMediaStream(
 
     call.response.headers.append(HttpHeaders.AcceptRanges, "bytes")
     call.response.headers.append(HttpHeaders.CacheControl, "private, no-store")
-    call.response.headers.append(HttpHeaders.ContentType, media.contentType.toString())
 
     // HEAD describes the complete representation and intentionally ignores Range.
     if (headOnly) {
