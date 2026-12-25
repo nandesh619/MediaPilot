@@ -21,7 +21,10 @@ class SubtitleImportCoordinator(context: Context) {
         val username = credentials.get("opensubtitles_username")
         val password = credentials.get("opensubtitles_password")
         return try {
-            val providers = buildList<SubtitleProvider> {\n                add(SubF2MProvider())\n                if (apiKey.isNotBlank()) add(OpenSubtitlesProvider(apiKey, username, password))\n            }
+            val providers = buildList<SubtitleProvider> {
+                add(SubF2MProvider())
+                if (apiKey.isNotBlank()) add(OpenSubtitlesProvider(apiKey, username, password))
+            }
             val registry = SubtitleProviderRegistry(providers)
             val mediaType = when (metadata.optString("media_type")) {
                 "movie" -> SubtitleMediaType.MOVIE
