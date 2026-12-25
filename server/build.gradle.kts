@@ -28,5 +28,6 @@ dependencies {
     api("io.ktor:ktor-server-cio-jvm:2.3.12")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("io.ktor:ktor-server-test-host-jvm:2.3.12")
 }
