@@ -6,7 +6,7 @@ The target host is the rooted Realme Pad (Android 13). MediaPilot is independent
 
 ## Architecture
 
-- **Android server:** Kotlin app hosting the Ktor LAN API, torrent engine, persistent state, scheduler, indexers, library catalogue and storage integration.
+- **Android server:** the :server Android library contains the Ktor runtime, all LAN API route definitions, torrent/web foreground services, monitor workers and Android account/catalogue/SAF adapters. The :app module contains the launcher Activity and Compose UI and controls those services. The server module has no Activity/UI dependency.
 - **Web management client:** served by the Android host and used for discovery, library, downloads, wanted items, indexers, accounts and settings.
 - **TV playback client:** Kodi is a separate client. MediaPilot's responsibility is the server-side library and HTTP streaming contract required for Direct Play and seeking; Kodi itself is not developed inside this repository.
 - **Playback:** Direct Play is the initial target. Server-side transcoding is not part of the current scope.
@@ -21,19 +21,20 @@ The target host is the rooted Realme Pad (Android 13). MediaPilot is independent
 - SAF library-folder selection for internal, microSD and USB-attached storage.
 - Completed-torrent import jobs, verified file movement, conservative rename planning and library catalogue.
 - Account roles: Root, Normal User and Restricted User, with server-side NSFW authorization.
-- Authenticated library browsing and HTTP byte-range media streaming.
+- Authenticated library browsing and HTTP byte-range media streaming (200/206/416, HEAD metadata and 64-bit offsets); route-level tests cover the extracted HTTP streaming module. Physical Kodi seeking and SAF-provider behavior still require device verification.
 
 ## Gradle modules
 
 | Module | Responsibility |
 | --- | --- |
-| `:app` | Android application, Compose screens, service lifecycle and Ktor service wiring |
+| `:app` | Android application, launcher Activity, Compose screens and service controls |
 | `:core` | Shared domain and application primitives |
 | `:tmdb` | TMDB client, metadata and release matching support |
 | `:providers` | Torrent-provider contracts and provider adapters |
 | `:indexer` | Built-in indexer catalogue, categories and provider registration |
 | `:torrent` | libtorrent integration, queue and resume persistence |
 | `:library` | SAF storage, import jobs, file verification and library catalogue |
+| `:server` | Ktor engine, all API routes, torrent/web foreground services, monitor workers and server orchestration |
 
 ## Development targets
 

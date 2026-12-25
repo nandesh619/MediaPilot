@@ -398,7 +398,7 @@ class MediaPilotTorrentService : Service() {
 
     private fun updateNotificationText(text: String) {
         val openApp = PendingIntent.getActivity(this, 4103,
-            Intent(this, MainActivity::class.java).apply {
+            Intent().setClassName(packageName, "app.mediapilot.MainActivity").apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)

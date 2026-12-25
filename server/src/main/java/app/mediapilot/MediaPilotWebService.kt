@@ -9,9 +9,6 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import io.ktor.server.application.*
-import io.ktor.server.engine.embeddedServer
-import io.ktor.server.engine.ApplicationEngine
-import io.ktor.server.cio.CIO
 import io.ktor.server.response.*
 import io.ktor.server.request.*
 import io.ktor.server.routing.*
@@ -38,7 +35,12 @@ import app.mediapilot.server.MediaPilotResourceOwnershipStore
 import app.mediapilot.server.MediaPilotLoginRateLimiter
 import app.mediapilot.server.MediaPilotPlaybackStateStore
 import app.mediapilot.server.MediaPilotPlaybackStatus
+import app.mediapilot.server.parseMediaPilotPlaybackRequest
 import app.mediapilot.server.MediaPilotApiContract
+import app.mediapilot.server.MediaPilotServerRuntime
+import app.mediapilot.server.MediaStreamResolver
+import app.mediapilot.server.MediaStreamResolution
+import app.mediapilot.server.mediaStreamRoutes
 import app.mediapilot.server.CpuCounters
 import app.mediapilot.server.CpuUsageCalculator
 import app.mediapilot.server.OwnedResourceType
@@ -49,13 +51,12 @@ import android.app.ActivityManager
 import android.os.Environment
 import kotlin.math.max
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.withContext
 import java.io.File
 
 private data class TmdbMediaMetadata(val adult: Boolean, val canonicalTitle: String, val year: Int?)
 
 class MediaPilotWebService : Service() {
-    private var server: ApplicationEngine? = null
+    private var server: MediaPilotServerRuntime? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -81,7 +82,7 @@ class MediaPilotWebService : Service() {
 
         startForeground(NOTIFICATION_ID, buildNotification())
         if (server == null) {
-            server = runCatching { embeddedServer(CIO, host = "0.0.0.0", port = PORT) {
+            server = runCatching { MediaPilotServerRuntime(PORT).start {
                 routing {
                     get("/") { call.respondText(assets.open("mediapilot-web.html").bufferedReader().use { it.readText() }, ContentType.Text.Html) }
 
@@ -419,23 +420,15 @@ class MediaPilotWebService : Service() {
                         }
                         val id = call.parameters["id"].orEmpty()
                         val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
-                        if (id.isBlank() || body == null ||
-                            body.opt("status") !is String ||
-                            body.opt("position_ms") !is Number ||
-                            body.opt("duration_ms") !is Number
-                        ) {
-                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_PLAYBACK_STATE", "Provide status, position_ms and duration_ms")
+                        val playbackRequest = parseMediaPilotPlaybackRequest(body)
+                        if (id.isBlank() || playbackRequest == null) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_PLAYBACK_STATE", "Provide a valid status and integer position_ms/duration_ms with position_ms between zero and duration_ms")
                             return@put
                         }
-                        val status = when (body.optString("status").lowercase()) {
-                            "playing" -> MediaPilotPlaybackStatus.PLAYING
-                            "paused" -> MediaPilotPlaybackStatus.PAUSED
-                            "stopped" -> MediaPilotPlaybackStatus.STOPPED
-                            else -> null
-                        }
-                        val position = body.opt("position_ms").let { (it as Number).toLong() }
-                        val duration = body.opt("duration_ms").let { (it as Number).toLong() }
-                        if (status == null || position < 0L || duration < 0L || position > duration) {
+                        val status = playbackRequest.status
+                        val position = playbackRequest.positionMs
+                        val duration = playbackRequest.durationMs
+                        if (position < 0L || duration < 0L || position > duration) {
                             respondApiError(call, HttpStatusCode.BadRequest, "INVALID_PLAYBACK_STATE", "status must be playing, paused or stopped and position_ms must be within duration_ms")
                             return@put
                         }
@@ -1246,134 +1239,67 @@ class MediaPilotWebService : Service() {
                             catalog.close()
                         }
                     }
-                    head("/api/v1/library/{id}/stream") {
-                        if (!requireAuthorization(call)) return@head
-                        val id = call.parameters["id"].orEmpty()
-                        if (id.isBlank()) {
-                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_LIBRARY_ID", "A library item id is required")
-                            return@head
+                    mediaStreamRoutes(MediaStreamResolver { call, id ->
+                        if (!requireAuthorization(call)) {
+                            return@MediaStreamResolver MediaStreamResolution.AlreadyResponded
                         }
-                        val principal = resolvePrincipal(call) ?: return@head
+                        val principal = resolvePrincipal(call)
+                            ?: return@MediaStreamResolver MediaStreamResolution.AlreadyResponded
                         val catalog = LibraryCatalogStore(this@MediaPilotWebService)
                         try {
                             val item = catalog.get(id)
                             if (item == null || !MediaPilotCatalogAccessPolicy.canAccess(principal, item.nsfwClassification)) {
-                                respondApiError(call, HttpStatusCode.NotFound, "LIBRARY_ITEM_NOT_FOUND", "Library item does not exist")
-                                return@head
+                                return@MediaStreamResolver MediaStreamResolution.Rejected(
+                                    HttpStatusCode.NotFound, "LIBRARY_ITEM_NOT_FOUND", "Library item does not exist"
+                                )
                             }
                             if (item.availability != app.mediapilot.library.CatalogAvailability.AVAILABLE) {
-                                respondApiError(call, HttpStatusCode.ServiceUnavailable, "MEDIA_UNAVAILABLE", "The media storage is not currently available")
-                                return@head
+                                return@MediaStreamResolver MediaStreamResolution.Rejected(
+                                    HttpStatusCode.ServiceUnavailable, "MEDIA_UNAVAILABLE",
+                                    "The media storage is not currently available"
+                                )
                             }
                             val uri = Uri.parse(item.documentUri)
                             if (uri.scheme != "content") {
-                                respondApiError(call, HttpStatusCode.Conflict, "INVALID_MEDIA_DOCUMENT", "The catalogued media document cannot be opened")
-                                return@head
+                                return@MediaStreamResolver MediaStreamResolution.Rejected(
+                                    HttpStatusCode.Conflict, "INVALID_MEDIA_DOCUMENT",
+                                    "The catalogued media document cannot be opened"
+                                )
                             }
                             val descriptor = try { contentResolver.openFileDescriptor(uri, "r") } catch (_: Exception) { null }
                             if (descriptor == null) {
                                 catalog.updateAvailability(id, app.mediapilot.library.CatalogAvailability.STORAGE_OFFLINE)
-                                respondApiError(call, HttpStatusCode.ServiceUnavailable, "MEDIA_STORAGE_OFFLINE", "Reconnect the media storage and refresh the library")
-                                return@head
+                                return@MediaStreamResolver MediaStreamResolution.Rejected(
+                                    HttpStatusCode.ServiceUnavailable, "MEDIA_STORAGE_OFFLINE",
+                                    "Reconnect the media storage and refresh the library"
+                                )
                             }
                             val length = descriptor.use { it.statSize }
                             if (length < 0L) {
-                                respondApiError(call, HttpStatusCode.Conflict, "MEDIA_LENGTH_UNKNOWN", "The storage provider does not expose a seekable file length")
-                                return@head
+                                return@MediaStreamResolver MediaStreamResolution.Rejected(
+                                    HttpStatusCode.Conflict, "MEDIA_LENGTH_UNKNOWN",
+                                    "The storage provider does not expose a seekable file length"
+                                )
                             }
-                            // RFC 9110 Range semantics apply to GET. HEAD reports the
-                            // complete representation metadata and ignores any Range header.
-                            call.response.headers.append(HttpHeaders.AcceptRanges, "bytes")
-                            call.response.headers.append(HttpHeaders.CacheControl, "private, no-store")
-                            val mime = contentResolver.getType(uri)?.let { runCatching { ContentType.parse(it) }.getOrNull() }
+                            val mime = contentResolver.getType(uri)
+                                ?.let { runCatching { ContentType.parse(it) }.getOrNull() }
                                 ?: ContentType.Application.OctetStream
-                            call.response.headers.append(HttpHeaders.ContentLength, length.toString())
-                            call.respondOutputStream(mime, HttpStatusCode.OK) { }
-                        } catch (error: Exception) {
-                            respondApiError(call, HttpStatusCode.InternalServerError, "MEDIA_HEAD_FAILED", error.message ?: "Could not inspect media")
-                        } finally {
-                            catalog.close()
-                        }
-                    }
-                    get("/api/v1/library/{id}/stream") {
-                        if (!requireAuthorization(call)) return@get
-                        val id = call.parameters["id"].orEmpty()
-                        if (id.isBlank()) {
-                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_LIBRARY_ID", "A library item id is required")
-                            return@get
-                        }
-                        val principal = resolvePrincipal(call) ?: return@get
-                        val catalog = LibraryCatalogStore(this@MediaPilotWebService)
-                        try {
-                            val item = catalog.get(id)
-                            if (item == null || !MediaPilotCatalogAccessPolicy.canAccess(principal, item.nsfwClassification)) {
-                                respondApiError(call, HttpStatusCode.NotFound, "LIBRARY_ITEM_NOT_FOUND", "Library item does not exist")
-                                return@get
-                            }
-                            if (item.availability != app.mediapilot.library.CatalogAvailability.AVAILABLE) {
-                                respondApiError(call, HttpStatusCode.ServiceUnavailable, "MEDIA_UNAVAILABLE", "The media storage is not currently available")
-                                return@get
-                            }
-                            val uri = Uri.parse(item.documentUri)
-                            if (uri.scheme != "content") {
-                                respondApiError(call, HttpStatusCode.Conflict, "INVALID_MEDIA_DOCUMENT", "The catalogued media document cannot be opened")
-                                return@get
-                            }
-                            val descriptor = try { contentResolver.openFileDescriptor(uri, "r") } catch (_: Exception) { null }
-                            if (descriptor == null) {
-                                catalog.updateAvailability(id, app.mediapilot.library.CatalogAvailability.STORAGE_OFFLINE)
-                                respondApiError(call, HttpStatusCode.ServiceUnavailable, "MEDIA_STORAGE_OFFLINE", "Reconnect the media storage and refresh the library")
-                                return@get
-                            }
-                            val length = descriptor.use { it.statSize }
-                            if (length < 0L) {
-                                respondApiError(call, HttpStatusCode.Conflict, "MEDIA_LENGTH_UNKNOWN", "The storage provider does not expose a seekable file length")
-                                return@get
-                            }
-                            val plan = app.mediapilot.server.MediaByteRangeParser.responsePlan(
-                                call.request.headers[HttpHeaders.Range], length
-                            )
-                            call.response.headers.append(HttpHeaders.AcceptRanges, "bytes")
-                            call.response.headers.append(HttpHeaders.CacheControl, "private, no-store")
-                            val mime = contentResolver.getType(uri)?.let { runCatching { ContentType.parse(it) }.getOrNull() }
-                                ?: ContentType.Application.OctetStream
-                            if (plan.contentRange != null) {
-                                call.response.headers.append(HttpHeaders.ContentRange, plan.contentRange)
-                            }
-                            if (plan.statusCode == 416) {
-                                call.respond(HttpStatusCode(416, "Range Not Satisfiable"))
-                                return@get
-                            }
-                            call.response.headers.append(HttpHeaders.ContentLength, plan.contentLength.toString())
-                            val selected = plan.range
-                            call.respondOutputStream(
-                                mime,
-                                if (plan.statusCode == 206) HttpStatusCode.PartialContent else HttpStatusCode.OK
-                            ) {
-                                withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    val live = contentResolver.openFileDescriptor(uri, "r")
-                                        ?: throw java.io.IOException("Media storage disconnected before streaming")
-                                    live.use { pfd ->
-                                        java.io.FileInputStream(pfd.fileDescriptor).use { input ->
-                                            input.channel.position(selected?.start ?: 0L)
-                                            val buffer = ByteArray(64 * 1024)
-                                            var remaining = plan.contentLength
-                                            while (remaining > 0L) {
-                                                val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                                                if (read < 0) throw java.io.EOFException("Media file ended before the requested range")
-                                                write(buffer, 0, read)
-                                                remaining -= read
-                                            }
-                                        }
-                                    }
+                            MediaStreamResolution.Available(length, mime) { offset ->
+                                val live = contentResolver.openFileDescriptor(uri, "r")
+                                    ?: throw java.io.IOException("Media storage disconnected before streaming")
+                                val input = android.os.ParcelFileDescriptor.AutoCloseInputStream(live)
+                                try {
+                                    input.channel.position(offset)
+                                } catch (error: Exception) {
+                                    input.close()
+                                    throw error
                                 }
+                                input
                             }
-                        } catch (error: Exception) {
-                            respondApiError(call, HttpStatusCode.InternalServerError, "MEDIA_STREAM_FAILED", error.message ?: "Could not stream media")
                         } finally {
                             catalog.close()
                         }
-                    }
+                    })
                     get("/api/v1/diagnostics") {
                         if (!requireRootAuthorization(call)) return@get
                         val rows = JSONArray()
@@ -1381,7 +1307,7 @@ class MediaPilotWebService : Service() {
                         call.respondText(JSONObject().put("api_version", "v1").put("entries", rows).toString(), ContentType.Application.Json)
                     }
                 }
-            }.start(wait = false) }.getOrElse { failure ->
+            } }.getOrElse { failure ->
                 android.util.Log.e("MediaPilotWebService", "Web server failed to start", failure)
                 getSharedPreferences("mediapilot", MODE_PRIVATE).edit().putBoolean(RUNNING_PREF, false).apply()
                 stopForeground(STOP_FOREGROUND_REMOVE)

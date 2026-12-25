@@ -1,6 +1,6 @@
 # MediaPilot Server API v1
 
-The Android application hosts this API directly through Ktor on port 8787. The API is designed for the browser dashboard and the separate Kodi-based MediaPilot TV client. It does not require Linux, Docker, Jellyfin, or another server process.
+The :server Android library hosts this API through Ktor on port 8787; the Android app starts and controls its foreground services. The API is designed for the browser dashboard and the separate Kodi-based MediaPilot TV client. It does not require Linux, Docker, Jellyfin, or another server process.
 
 ## Authentication and authorization
 
@@ -52,7 +52,10 @@ Clients should branch on `error.code`, not parse the message. HTTP status codes 
 | GET / POST | `/api/v1/admin/users` | Root | List or create users |
 | PATCH | `/api/v1/admin/users/{id}/access` | Root | Update enabled and NSFW permission |
 | DELETE | `/api/v1/admin/users/{id}` | Root | Delete a non-Root account |
-| GET | `/api/v1/health` | Authorized | Server and torrent-engine health |\n| GET | `/api/v1/search?q=...&type=movie\\|tv` | Authorized | Search TMDB; adult results remain permission-filtered |\n| GET | `/api/v1/metadata/{type}/{id}` | Authorized | Read metadata for one movie or TV item |\n| GET / PUT | `/api/v1/playback/{id}` | Authorized, NSFW-filtered | Read or update per-user playback state |
+| GET | `/api/v1/health` | Authorized | Server and torrent-engine health |
+| GET | `/api/v1/search?q=...&type=movie` or `type=tv` | Authorized | Search TMDB; adult results remain permission-filtered |
+| GET | `/api/v1/metadata/{type}/{id}` | Authorized | Read metadata for one movie or TV item |
+| GET / PUT | `/api/v1/playback/{id}` | Authorized, NSFW-filtered | Read or update per-user playback state |
 | GET | `/api/v1/settings` | Root | Read server-wide release defaults |
 | PUT | `/api/v1/settings` | Root | Save server-wide release defaults |
 | GET | `/api/v1/storage` | Root | Read library and download storage availability |
@@ -106,7 +109,7 @@ The response includes `total`, `limit`, `offset` and `items`. Each item includes
 
 ### Media streaming
 
-`GET /api/v1/library/{id}/stream` streams the file associated with an existing library catalogue ID. The client should send `Authorization: Bearer <session-token>`. The legacy owner token in `X-MediaPilot-Token` is accepted temporarily by the compatibility authorization path and is treated as Root. The route resolves the SAF document URI from the server-side catalogue; clients cannot submit an arbitrary URI or filesystem path.
+`GET /api/v1/library/{id}/stream` streams the file associated with an existing library catalogue ID. The client should send `Authorization: Bearer <session-token>`. The extracted :server route delegates account, NSFW classification and SAF document lookup to the Android service adapter in MediaPilotWebService; clients cannot submit arbitrary file paths or document URIs. The legacy owner token in `X-MediaPilot-Token` is accepted temporarily by the compatibility authorization path and is treated as Root. The route resolves the SAF document URI from the server-side catalogue; clients cannot submit an arbitrary URI or filesystem path.
 
 - Only catalogue items marked available and backed by a readable `content://` document with a known length can be streamed.
 - `Accept-Ranges: bytes` is returned. A request without a supported byte range returns `200 OK` and the complete representation.
