@@ -16,6 +16,7 @@ import app.mediapilot.indexer.IndexerCatalog
 import app.mediapilot.server.MediaPilotResourceOwnershipStore
 import app.mediapilot.server.OwnedResourceType
 import app.mediapilot.providers.*
+import app.mediapilot.logging.MediaPilotLogStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import org.json.JSONArray
@@ -43,6 +44,7 @@ class MonitoringWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val category = IndexerCategory.fromApi(item.optString("category"))
             ?: return Result.failure()
         val mediaType = if (type == "movie") MediaType.MOVIE else MediaType.TV
+        MediaPilotLogStore(applicationContext).record("INFO", "MONITOR", "Wanted-title scan started")
         return try {
             val providers = IndexerCatalog.builtIn().providersFor(category)
                 .filter { mediaType in it.supportedMedia }
@@ -59,6 +61,7 @@ class MonitoringWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 year = item.optInt("year").takeIf { it > 0 },
                 mediaType = mediaType
             ))
+            MediaPilotLogStore(applicationContext).record("INFO", "MONITOR", "Wanted-title scan completed · ${found.size} releases evaluated")
             val best = ranked.firstOrNull { it.languageVerified && !it.result.magnetUri.isNullOrBlank() }
             if (best != null) {
                 val ownership = MediaPilotResourceOwnershipStore(applicationContext)
@@ -96,6 +99,7 @@ class MonitoringWorker(context: Context, params: WorkerParameters) : CoroutineWo
                         }
                     }
                     if (queued == null) return Result.success()
+                    MediaPilotLogStore(applicationContext).record("INFO", "MONITOR", "Wanted-title release queued for download")
                     return Result.success()
                 } catch (failure: Exception) {
                     MonitorRecordStore.finishGrab(
@@ -115,7 +119,8 @@ class MonitoringWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 applicationContext, id, "Monitoring interrupted; will retry when work resumes"
             )
             throw cancelled
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            MediaPilotLogStore(applicationContext).record("ERROR", "MONITOR", "Wanted-title scan failed: ${failure.javaClass.simpleName}")
             val attempts = item.optInt("attempts", 0) + 1
             updateRecord(prefs, records, id, "provider_error", "Search failed; will retry", attempts)
             schedule(applicationContext, id, 6)
