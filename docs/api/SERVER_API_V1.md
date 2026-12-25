@@ -109,7 +109,7 @@ The response includes `total`, `limit`, `offset` and `items`. Each item includes
 
 ### Media streaming
 
-`GET /api/v1/library/{id}/stream` streams the file associated with an existing library catalogue ID. The client should send `Authorization: Bearer <session-token>`. The extracted :server route delegates account, NSFW classification and SAF document lookup to the Android app adapter; clients cannot submit arbitrary file paths or document URIs. The legacy owner token in `X-MediaPilot-Token` is accepted temporarily by the compatibility authorization path and is treated as Root. The route resolves the SAF document URI from the server-side catalogue; clients cannot submit an arbitrary URI or filesystem path.
+`GET /api/v1/library/{id}/stream` streams the file associated with an existing library catalogue ID. The client should send `Authorization: Bearer <session-token>`. The extracted :server route delegates account, NSFW classification and SAF document lookup to the Android service adapter in MediaPilotWebService; clients cannot submit arbitrary file paths or document URIs. The legacy owner token in `X-MediaPilot-Token` is accepted temporarily by the compatibility authorization path and is treated as Root. The route resolves the SAF document URI from the server-side catalogue; clients cannot submit an arbitrary URI or filesystem path.
 
 - Only catalogue items marked available and backed by a readable `content://` document with a known length can be streamed.
 - `Accept-Ranges: bytes` is returned. A request without a supported byte range returns `200 OK` and the complete representation.
