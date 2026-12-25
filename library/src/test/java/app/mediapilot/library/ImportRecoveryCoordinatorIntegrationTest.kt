@@ -125,9 +125,9 @@ class ImportRecoveryCoordinatorIntegrationTest {
             return true
         }
 
-        override fun incrementAttemptAndRetry(id: String, expected: ImportJobState): Boolean {
+        override fun incrementAttemptAndRetry(id: String, expected: ImportJobState, lastError: String?): Boolean {
             if (job.id != id || job.state != expected || !ImportJobStateMachine.canTransition(expected, ImportJobState.RETRY_PENDING)) return false
-            job = job.copy(state = ImportJobState.RETRY_PENDING, attemptCount = job.attemptCount + 1, lastError = null, updatedAt = System.currentTimeMillis())
+            job = job.copy(state = ImportJobState.RETRY_PENDING, attemptCount = job.attemptCount + 1, lastError = lastError, updatedAt = System.currentTimeMillis())
             return true
         }
     }
