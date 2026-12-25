@@ -278,7 +278,7 @@ private fun MediaPilotApp(
                                 libraryPrefs.edit().putString("titles", libraryRows.toString()).apply()
                                 val magnet = release.magnetUri
                                     ?: error("This release only has a .torrent link; torrent-file import is not supported yet.")
-                                engine.addMagnet(magnet, downloadRoot)
+                                engine.addMagnet(magnet, downloadRoot, isNsfw = release.isNsfw)
                                 logStore.record("INFO", "DOWNLOAD", "Manual release added to torrent queue")
                                 MonitorRecordStore.markManualGrab(
                                     context,
