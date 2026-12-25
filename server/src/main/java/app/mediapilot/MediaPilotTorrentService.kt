@@ -164,22 +164,33 @@ class MediaPilotTorrentService : Service() {
                                         )
                                         lastLoggedStorageState = storageState
                                     }
-                                    if (storageStatus.isAvailable) {
-                                        currentEngine.snapshots().filter { it.finished }.forEach { snapshot ->
-                                            val completed = currentEngine.completedDownload(snapshot.id) ?: return@forEach
-                                            val queued = completedImportEnqueuer.enqueue(
-                                                completed.id, completed.name, completed.directory, treeUri, completed.isNsfw
+                                    // Queue against the saved tree even while it is offline. Once the
+                                    // journal is durable, release the torrent handle so it cannot seed.
+                                    currentEngine.snapshots().filter { it.finished }.forEach { snapshot ->
+                                        val completed = currentEngine.completedDownload(snapshot.id) ?: return@forEach
+                                        val queued = completedImportEnqueuer.enqueue(
+                                            completed.id, completed.name, completed.directory, treeUri, completed.isNsfw
+                                        )
+                                        if (queued >= 0) {
+                                            MediaPilotLogStore(this@MediaPilotTorrentService).record(
+                                                "INFO", "IMPORT", "Completed payload journaled; releasing torrent without seeding"
                                             )
-                                            if (queued >= 0) {
-                                                MediaPilotLogStore(this@MediaPilotTorrentService).record("INFO", "IMPORT", "Completed torrent payload queued for verified library import")
-                                                currentEngine.releaseCompletedDownload(completed.id)
-                                                updateNotificationText("Import queued · ${completed.name}")
-                                            }
+                                            currentEngine.releaseCompletedDownload(completed.id)
+                                            updateNotificationText("Import queued · ${completed.name}")
                                         }
                                     }
-                                } else if (lastLoggedStorageState != "not_configured") {
-                                    MediaPilotLogStore(this@MediaPilotTorrentService).record("WARN", "STORAGE", "Library storage is not configured")
-                                    lastLoggedStorageState = "not_configured"
+                                } else {
+                                    // No destination has been selected yet. Pause finished torrents
+                                    // rather than leaving them active in a seeding state.
+                                    currentEngine.snapshots().filter { it.finished && !it.paused }.forEach { snapshot ->
+                                        currentEngine.pause(snapshot.id)
+                                    }
+                                    if (lastLoggedStorageState != "not_configured") {
+                                        MediaPilotLogStore(this@MediaPilotTorrentService).record(
+                                            "WARN", "STORAGE", "Library storage is not configured; completed torrents paused"
+                                        )
+                                        lastLoggedStorageState = "not_configured"
+                                    }
                                 }
                                 planQueuedImports()
                                 importRecovery.runOnce().also { summary ->
