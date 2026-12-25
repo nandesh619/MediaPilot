@@ -25,11 +25,11 @@ class MediaPilotCredentialSecurityTest {
         assertNotEquals(first, MediaPilotCredentialSecurity.fingerprintSessionToken(first))
     }
 
-    @Test fun acceptsFourCharacterPasswordsAndRejectsShorterPasswords() {
-        val digest = MediaPilotCredentialSecurity.hashPassword("abcd".toCharArray())
+    @Test fun acceptsSixCharacterPasswordsAndRejectsShorterPasswords() {
+        val digest = MediaPilotCredentialSecurity.hashPassword("abcdef".toCharArray())
         assertTrue(MediaPilotCredentialSecurity.verifyPassword("abcd".toCharArray(), digest))
         assertThrows(IllegalArgumentException::class.java) {
-            MediaPilotCredentialSecurity.hashPassword("abc".toCharArray())
+            MediaPilotCredentialSecurity.hashPassword("abcde".toCharArray())
         }
     }
 
