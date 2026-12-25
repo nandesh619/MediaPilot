@@ -199,7 +199,6 @@ private fun MediaPilotApp(
             torrentDiagnostics = diagnostics
             val newest = diagnostics.firstOrNull().orEmpty()
             if (newest.isNotBlank() && newest != lastPersistedDiagnostic) {
-                logStore.record("WARN", "TORRENT", newest)
                 lastPersistedDiagnostic = newest
             }
             persistedLogs = logStore.read(300)
