@@ -51,7 +51,6 @@ import android.app.ActivityManager
 import android.os.Environment
 import kotlin.math.max
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.withContext
 import java.io.File
 
 private data class TmdbMediaMetadata(val adult: Boolean, val canonicalTitle: String, val year: Int?)
