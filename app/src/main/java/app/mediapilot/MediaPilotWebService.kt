@@ -38,7 +38,7 @@ import app.mediapilot.server.MediaPilotResourceOwnershipStore
 import app.mediapilot.server.MediaPilotLoginRateLimiter
 import app.mediapilot.server.MediaPilotPlaybackStateStore
 import app.mediapilot.server.MediaPilotPlaybackStatus
-import app.mediapilot.server.parseIntegralPlaybackMillis
+import app.mediapilot.server.parseMediaPilotPlaybackRequest
 import app.mediapilot.server.MediaPilotApiContract
 import app.mediapilot.server.CpuCounters
 import app.mediapilot.server.CpuUsageCalculator
@@ -420,23 +420,15 @@ class MediaPilotWebService : Service() {
                         }
                         val id = call.parameters["id"].orEmpty()
                         val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
-                        val position = body?.let { parseIntegralPlaybackMillis(it.opt("position_ms")) }
-                        val duration = body?.let { parseIntegralPlaybackMillis(it.opt("duration_ms")) }
-                        if (id.isBlank() || body == null ||
-                            body.opt("status") !is String ||
-                            position == null ||
-                            duration == null
-                        ) {
-                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_PLAYBACK_STATE", "Provide status, position_ms and duration_ms as integer millisecond values")
+                        val playbackRequest = parseMediaPilotPlaybackRequest(body)
+                        if (id.isBlank() || playbackRequest == null) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_PLAYBACK_STATE", "Provide a valid status and integer position_ms/duration_ms with position_ms between zero and duration_ms")
                             return@put
                         }
-                        val status = when (body.optString("status").lowercase()) {
-                            "playing" -> MediaPilotPlaybackStatus.PLAYING
-                            "paused" -> MediaPilotPlaybackStatus.PAUSED
-                            "stopped" -> MediaPilotPlaybackStatus.STOPPED
-                            else -> null
-                        }
-                        if (status == null || position < 0L || duration < 0L || position > duration) {
+                        val status = playbackRequest.status
+                        val position = playbackRequest.positionMs
+                        val duration = playbackRequest.durationMs
+                        if (position < 0L || duration < 0L || position > duration) {
                             respondApiError(call, HttpStatusCode.BadRequest, "INVALID_PLAYBACK_STATE", "status must be playing, paused or stopped and position_ms must be within duration_ms")
                             return@put
                         }
