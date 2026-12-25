@@ -28,7 +28,7 @@ internal data class MediaPilotPlaybackRequest(
 /** Validates the complete playback PUT payload before the route touches storage. */
 internal fun parseMediaPilotPlaybackRequest(body: JSONObject?): MediaPilotPlaybackRequest? {
     body ?: return null
-    val status = when (body.opt("status") as? String ?: return null) {
+    val status = when ((body.opt("status") as? String ?: return null).lowercase()) {
         "playing" -> MediaPilotPlaybackStatus.PLAYING
         "paused" -> MediaPilotPlaybackStatus.PAUSED
         "stopped" -> MediaPilotPlaybackStatus.STOPPED
