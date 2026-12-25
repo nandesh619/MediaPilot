@@ -1,0 +1,98 @@
+package app.mediapilot.server
+
+import io.ktor.client.request.get
+import io.ktor.client.request.head
+import io.ktor.client.request.header
+import io.ktor.client.statement.bodyAsBytes
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.testing.testApplication
+import io.ktor.server.routing.routing
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayInputStream
+
+class MediaPilotMediaStreamRoutesTest {
+    private val payload = "0123456789".toByteArray()
+
+    private fun resolver(authorized: Boolean = true) = MediaStreamResolver { _, id ->
+        when {
+            !authorized -> MediaStreamResolution.Rejected(
+                HttpStatusCode.Unauthorized, "UNAUTHORIZED", "A valid session is required"
+            )
+            id == "missing" -> MediaStreamResolution.Rejected(
+                HttpStatusCode.NotFound, "LIBRARY_ITEM_NOT_FOUND", "Media does not exist"
+            )
+            else -> MediaStreamResolution.Available(
+                length = payload.size.toLong(),
+                contentType = io.ktor.http.ContentType.Video.MP4,
+                openStreamAt = { offset ->
+                    ByteArrayInputStream(payload.copyOfRange(offset.toInt(), payload.size))
+                }
+            )
+        }
+    }
+
+    @Test fun fullGetStreamsTheCompleteRepresentation() = testApplication {
+        application { routing { mediaStreamRoutes(resolver()) } }
+        val response = client.get("/api/v1/library/movie-1/stream")
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals("bytes", response.headers[HttpHeaders.AcceptRanges])
+        assertEquals(payload.size.toString(), response.headers[HttpHeaders.ContentLength])
+        assertArrayEquals(payload, response.bodyAsBytes())
+    }
+
+    @Test fun rangeGetStreamsOnlyRequestedBytes() = testApplication {
+        application { routing { mediaStreamRoutes(resolver()) } }
+        val response = client.get("/api/v1/library/movie-1/stream") {
+            header(HttpHeaders.Range, "bytes=3-6")
+        }
+        assertEquals(HttpStatusCode.PartialContent, response.status)
+        assertEquals("bytes 3-6/10", response.headers[HttpHeaders.ContentRange])
+        assertEquals("4", response.headers[HttpHeaders.ContentLength])
+        assertArrayEquals("3456".toByteArray(), response.bodyAsBytes())
+    }
+
+    @Test fun unsatisfiableRangeReturns416() = testApplication {
+        application { routing { mediaStreamRoutes(resolver()) } }
+        val response = client.get("/api/v1/library/movie-1/stream") {
+            header(HttpHeaders.Range, "bytes=99-100")
+        }
+        assertEquals(HttpStatusCode(416, "Range Not Satisfiable"), response.status)
+        assertEquals("bytes */10", response.headers[HttpHeaders.ContentRange])
+        assertEquals("", response.bodyAsText())
+    }
+
+    @Test fun headReturnsFullLengthAndIgnoresRange() = testApplication {
+        application { routing { mediaStreamRoutes(resolver()) } }
+        val response = client.head("/api/v1/library/movie-1/stream") {
+            header(HttpHeaders.Range, "bytes=3-6")
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals("10", response.headers[HttpHeaders.ContentLength])
+        assertEquals("bytes", response.headers[HttpHeaders.AcceptRanges])
+        assertEquals("", response.bodyAsText())
+    }
+
+    @Test fun unauthorizedAndMissingItemsDoNotStream() = testApplication {
+        application {
+            routing {
+                get("/unauthorized") { call.respond(io.ktor.http.HttpStatusCode.OK) }
+                mediaStreamRoutes(resolver(authorized = false))
+            }
+        }
+        val response = client.get("/api/v1/library/movie-1/stream")
+        assertEquals(HttpStatusCode.Unauthorized, response.status)
+        assertTrue(response.bodyAsText().contains("UNAUTHORIZED"))
+    }
+
+    @Test fun missingItemReturnsNotFound() = testApplication {
+        application { routing { mediaStreamRoutes(resolver()) } }
+        val response = client.get("/api/v1/library/missing/stream")
+        assertEquals(HttpStatusCode.NotFound, response.status)
+        assertTrue(response.bodyAsText().contains("LIBRARY_ITEM_NOT_FOUND"))
+    }
+}
