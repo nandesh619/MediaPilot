@@ -89,3 +89,17 @@ The next development phase is stability-first. Do not start broad new product fe
 - Do not claim device verification from CI.
 - Do not bypass failing tests. Separate reproducible code failures from transient dependency-fetch failures and retain logs.
 - Every follow-up change should be a small, reviewable PR with a CI run on its exact head SHA.
+
+
+## Server/API/streaming integration batch (2026-12-25)
+
+The current integration batch carries the playback payload validation from PR #73 and introduces the :server Android library.
+
+- :server owns Ktor engine start/stop and the extracted /api/v1/library/{id}/stream GET/HEAD route.
+- The app supplies the account-session, catalogue classification and SAF document resolver. The route module owns HTTP status/header/range semantics and bounded streaming.
+- Route tests use Ktor's in-memory test host for full GET, partial GET, unsatisfiable ranges, HEAD, unauthorized requests and missing catalogue items.
+- MediaByteRangeParser is moved into :server; the app's existing parser regression tests continue to exercise it through the module dependency.
+- The remaining API route groups still live in MediaPilotWebService. This is an incremental extraction, not a completed full route-module migration. Issue #15 must remain open until all route groups and service orchestration have moved behind server interfaces and existing behavior is covered by HTTP tests.
+- HTTP range streaming source support is implemented for catalogue-backed SAF content:// documents. Real device validation is still required for providers that do not expose seekable file descriptors, drive disconnect during reads, large-file seeking and Kodi client behavior.
+- Issue #16 must remain open until the full route/auth/SAF matrix and physical Kodi seek checks pass.
+- Issue #17 documentation is updated in this batch, but the issue should remain open until the full API/module extraction status is reviewed against the resulting source.
