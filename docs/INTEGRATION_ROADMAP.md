@@ -96,7 +96,7 @@ The next development phase is stability-first. Do not start broad new product fe
 The current integration batch carries the playback payload validation from PR #73 and introduces the :server Android library.
 
 - :server owns Ktor engine start/stop and the extracted /api/v1/library/{id}/stream GET/HEAD route.
-- The app supplies the account-session, catalogue classification and SAF document resolver. The route module owns HTTP status/header/range semantics and bounded streaming.
+- MediaPilotWebService in :server supplies account-session, catalogue classification and SAF document resolution through MediaStreamResolver. The reusable route module owns HTTP status/header/range semantics and bounded streaming.
 - Route tests use Ktor's in-memory test host for full GET, partial GET, unsatisfiable ranges, HEAD, unauthorized requests and missing catalogue items.
 - MediaByteRangeParser is moved into :server; the app's existing parser regression tests continue to exercise it through the module dependency.
 - All Ktor route definitions and Android server orchestration now live in the :server Android library: MediaPilotWebService, MediaPilotTorrentService, MonitoringWorker, RssMonitorWorker and MonitorRecordStore were moved out of :app. The module depends on the domain/provider/torrent/library modules and has no Activity/UI dependency. MediaStreamResolver remains the boundary for SAF/account-specific streaming lookup. Issue #15 is source-extracted; keep it open until exact-head CI and the remaining route regression coverage pass.
