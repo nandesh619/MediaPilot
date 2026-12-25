@@ -12,6 +12,61 @@
 @media(max-width:1050px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.media-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.two-col{grid-template-columns:1fr}}
 @media(max-width:720px){.sidebar{transform:translateX(-100%);transition:transform .2s ease;box-shadow:15px 0 35px #0008}.sidebar.open{transform:translateX(0)}.main{margin-left:0}.topbar{height:58px;padding:0 12px 0 58px}.menu-btn{display:block;position:absolute;left:12px}.content{padding:19px 14px 40px}.page-head{align-items:flex-start}.page-head h1{font-size:23px}.cards{gap:9px}.stat{padding:12px}.stat-value{font-size:21px}.media-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.activity{grid-template-columns:1fr auto}.activity time{display:none}.top-actions .icon-btn:nth-child(1){display:none}}
 @media(max-width:390px){.cards{grid-template-columns:1fr 1fr}.media-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* MediaPilot visual system — DeerFlow-inspired dashboard */
+:root{
+ color-scheme:dark;
+ --bg:#c6a48a;--surface:#101112;--surface-2:#171819;--surface-3:#202122;
+ --line:#303133;--text:#f1eee8;--muted:#aaa49c;--blue:#f07832;--blue-strong:#e45e1e;
+ --green:#83bd42;--amber:#f07832;--red:#df593f;--purple:#b9a6cf;--radius:20px;
+ --pixel:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+}
+html{background:#c6a48a}
+body{background:radial-gradient(ellipse at 12% 0%,#f4c49c 0%,#c9a58a 38%,#51443d 100%);background-attachment:fixed;color:var(--text);font-family:var(--pixel);letter-spacing:.015em}
+.sidebar{background:rgba(17,18,19,.96);border-right:1px solid #373330;box-shadow:8px 0 28px #0002}
+.brand{font-family:var(--pixel);font-size:19px;letter-spacing:.03em}.brand-mark{border-color:#f07832;border-left-color:transparent}
+.brand em{color:#f07832}
+.nav-label{color:#938c84}.nav button{color:#c4beb7;border-radius:12px;font-family:var(--pixel);font-size:12px}
+.nav button:hover,.nav button.active{background:#292521;border-color:#69432d;color:#fff}
+.nav button.active .ico,.nav .ico{color:#f07832}
+.sidebar-foot,.topbar,.global-search,.icon-btn,.field{background:#151617;border-color:#373330;color:#e8e2da}
+.main{background:transparent}.topbar{background:#151617e8;border-bottom-color:#38332f}
+.content{max-width:1600px;padding:30px 30px 52px}
+.page-head h1{font-family:var(--pixel);font-size:27px;font-weight:500;letter-spacing:.04em}
+.eyebrow,.page-head p,.stat-foot,.muted{color:#a69d94}
+.btn,.stat,.panel,.media-card,.notice{background:#111213;border:1px solid #302f2d;border-radius:20px;box-shadow:0 12px 22px #0005,0 2px 3px #0006}
+.btn{color:#f2eee8;border-radius:12px}.btn.primary{background:#e86b2d;border-color:#e86b2d;color:#fff}
+.cards{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.stat{padding:20px;min-height:150px}.stat-top{font-family:var(--pixel);font-size:12px;color:#c9c2b9}
+.stat-value{font-family:var(--pixel);font-size:30px;font-weight:500;letter-spacing:.03em;color:#f4f0e9}
+.stat-icon{background:#30231d;color:#f07832;border-radius:50%}
+.two-col{grid-template-columns:minmax(0,1.4fr) minmax(280px,1fr);gap:16px}
+.panel-head{border-bottom-color:#33302d}.panel-head h2,.section-head h2{font-family:var(--pixel);font-weight:500;letter-spacing:.025em}
+.activity{border-bottom-color:#302e2b}.activity strong{font-family:var(--pixel);font-weight:500}
+.pill{font-family:var(--pixel);border:1px solid #45403a;background:#201f1d;color:#ddd5cb}
+.pill.blue,.pill.green,.pill.amber,.pill.purple{background:#25221f;color:#e9e0d6}
+.pill.green{border-color:#668a3a}.pill.amber,.pill.blue{border-color:#9c532e}
+.health-row,.table th,.table td{font-family:var(--pixel)}
+.track,.progress{background:#3a3733}.fill,.progress span{background:#f07832}
+.poster{background:radial-gradient(circle at 50% 35%,#554237,#171819 70%);color:#e58a53}
+.table th{background:#191a1a}.table th,.table td{border-bottom-color:#33302d}
+.notice{background:#211c18;border-color:#70452d;color:#e7c1a5}
+.section{margin-top:24px}
+@media(max-width:1050px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:720px){.content{padding:20px 14px 40px}.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.stat{padding:14px;min-height:130px}.stat-value{font-size:23px}}
+@media(max-width:390px){.cards{grid-template-columns:1fr 1fr}}
+
+
+.dashboard-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.dashboard-tile{min-height:220px;position:relative;overflow:hidden;display:flex;flex-direction:column}
+.dashboard-tile .stat-value{font-size:32px;margin:18px 0 4px}
+.tile-detail{font-size:11px;color:#c1b9b0;margin-top:8px;line-height:1.8}
+.dot-wave{margin-top:auto;padding-top:12px;color:#aaa49c;font-size:15px;letter-spacing:2px;white-space:nowrap;overflow:hidden}
+.dot-wave b{color:#f07832;font-weight:500}
+.dashboard-tile .stat-icon{width:9px;height:9px;font-size:0;background:#f07832;box-shadow:0 0 12px #f0783266}
+@media(max-width:1050px){.dashboard-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.dashboard-grid{grid-template-columns:1fr}.dashboard-tile{min-height:175px}}
+
 </style>
 </head>
 <body>
@@ -43,11 +98,19 @@
   <section class="page active" id="page-dashboard">
    <div class="page-head"><div><div class="eyebrow">SERVER OVERVIEW</div><h1>Dashboard</h1><p>Monitor your server and media automation at a glance.</p></div><div class="actions"><span class="pill green">● Connected</span><button class="btn">Refresh</button></div></div>
    <div class="notice">UI preview — live server values will appear here when connected to the MediaPilot API.</div>
-   <div class="cards">
-    <article class="stat"><div class="stat-top">Library <span class="stat-icon">▣</span></div><div class="stat-value">—</div><div class="stat-foot">Movies and TV titles</div></article>
-    <article class="stat"><div class="stat-top">Downloading <span class="stat-icon">⇩</span></div><div class="stat-value">—</div><div class="stat-foot">Active and queued tasks</div></article>
-    <article class="stat"><div class="stat-top">Wanted <span class="stat-icon">◎</span></div><div class="stat-value">—</div><div class="stat-foot">Waiting for a suitable release</div></article>
-    <article class="stat"><div class="stat-top">Storage <span class="stat-icon">▤</span></div><div class="stat-value">—</div><div class="stat-foot">Mounted volumes and free space</div></article>
+   <div class="cards dashboard-grid">
+    <article class="stat dashboard-tile"><div class="stat-top">01 &nbsp; SERVER STATUS<span class="stat-icon">●</span></div><div class="stat-value">—</div><div class="stat-foot">Waiting for server connection</div><div class="tile-detail">Uptime — · CPU — · RAM —</div><div class="dot-wave" aria-hidden="true">· · · · · · · · · · · · · · · · · <b>· · ·</b> · · · · · · · · ·</div></article>
+    <article class="stat dashboard-tile"><div class="stat-top">02 &nbsp; DOWNLOADS<span class="stat-icon">●</span></div><div class="stat-value">— MB/s</div><div class="stat-foot">Transfer speed unavailable</div><div class="tile-detail">Active — · Queue — · Completed —</div><div class="dot-wave" aria-hidden="true">· · · · · · · · · · · · · · · · · <b>· · ·</b> · · · · · · · · ·</div></article>
+    <article class="stat dashboard-tile"><div class="stat-top">03 &nbsp; LIBRARY OVERVIEW<span class="stat-icon">●</span></div><div class="stat-value">—</div><div class="stat-foot">Media items</div><div class="tile-detail">Movies — · Shows — · Episodes —</div><div class="dot-wave" aria-hidden="true">· · · · · · · · · · · · · · · · · <b>· · ·</b> · · · · · · · · ·</div></article>
+    <article class="stat dashboard-tile"><div class="stat-top">04 &nbsp; STORAGE<span class="stat-icon">●</span></div><div class="stat-value">—</div><div class="stat-foot">Selected storage volume</div><div class="tile-detail">Used — · Free — · Mount status —</div><div class="dot-wave" aria-hidden="true">· · · · · · · · · · · · · · · · · <b>· · ·</b> · · · · · · · · ·</div></article>
+    <article class="stat dashboard-tile"><div class="stat-top">05 &nbsp; MEDIA ACTIVITY<span class="stat-icon">●</span></div><div class="stat-value">—</div><div class="stat-foot">Recent imports</div><div class="tile-detail">Last import — · Organizer —</div><div class="dot-wave" aria-hidden="true">· · · · · · · · · · · · · · · · · <b>· · ·</b> · · · · · · · · ·</div></article>
+    <article class="stat dashboard-tile"><div class="stat-top">06 &nbsp; SUBTITLES<span class="stat-icon">●</span></div><div class="stat-value">EN</div><div class="stat-foot">English subtitle service</div><div class="tile-detail">OpenSubtitles — · Free providers —</div><div class="dot-wave" aria-hidden="true">· · · · · · · · · · · · · · · · · <b>· · ·</b> · · · · · · · · ·</div></article>
+    <article class="stat dashboard-tile"><div class="stat-top">07 &nbsp; INDEXERS<span class="stat-icon">●</span></div><div class="stat-value">—</div><div class="stat-foot">Built-in provider health</div><div class="tile-detail">Online — · Limited — · Offline —</div><div class="dot-wave" aria-hidden="true">· · · · · · · · · · · · · · · · · <b>· · ·</b> · · · · · · · · ·</div></article>
+    <article class="stat dashboard-tile"><div class="stat-top">08 &nbsp; NETWORK<span class="stat-icon">●</span></div><div class="stat-value">—</div><div class="stat-foot">Server connection</div><div class="tile-detail">Dashboard URL — · API —</div><div class="dot-wave" aria-hidden="true">· · · · · · · · · · · · · · · · · <b>· · ·</b> · · · · · · · · ·</div></article>
+    <article class="stat dashboard-tile"><div class="stat-top">09 &nbsp; SYSTEM MONITOR<span class="stat-icon">●</span></div><div class="stat-value">—</div><div class="stat-foot">Resource telemetry</div><div class="tile-detail">CPU — · RAM — · Temperature —</div><div class="dot-wave" aria-hidden="true">· · · · · · · · · · · · · · · · · <b>· · ·</b> · · · · · · · · ·</div></article>
+    <article class="stat dashboard-tile"><div class="stat-top">10 &nbsp; RECENT EVENTS<span class="stat-icon">●</span></div><div class="stat-value">—</div><div class="stat-foot">Latest server events</div><div class="tile-detail">Downloads · Imports · Provider checks</div><div class="dot-wave" aria-hidden="true">· · · · · · · · · · · · · · · · · <b>· · ·</b> · · · · · · · · ·</div></article>
+    <article class="stat dashboard-tile"><div class="stat-top">11 &nbsp; AUTOMATION<span class="stat-icon">●</span></div><div class="stat-value">—</div><div class="stat-foot">Background workflows</div><div class="tile-detail">Auto download · Import · Subtitle lookup</div><div class="dot-wave" aria-hidden="true">· · · · · · · · · · · · · · · · · <b>· · ·</b> · · · · · · · · ·</div></article>
+    <article class="stat dashboard-tile"><div class="stat-top">12 &nbsp; ADMINISTRATION<span class="stat-icon">●</span></div><div class="stat-value">—</div><div class="stat-foot">Server configuration</div><div class="tile-detail">Users · Settings · Owner token</div><div class="dot-wave" aria-hidden="true">· · · · · · · · · · · · · · · · · <b>· · ·</b> · · · · · · · · ·</div></article>
    </div>
    <div class="two-col">
     <section class="panel"><div class="panel-head"><h2>Recent activity</h2><button class="link" data-page="activity">View activity →</button></div>
