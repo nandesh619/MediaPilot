@@ -7,7 +7,7 @@ import io.ktor.server.cio.CIO
 
 /**
  * Owns the Ktor engine lifecycle while leaving Android Service lifecycle ownership
- * in :app. Route registration is supplied by the host so Android-specific services
+ * to MediaPilotWebService in this module. Route registration is supplied by the service so Android-specific dependencies
  * and stores never become dependencies of this module.
  */
 class MediaPilotServerRuntime(
