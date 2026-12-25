@@ -216,6 +216,8 @@ private fun HeadlessServerControls(
             Text("Treat this token like a password. Anyone with it can access your server.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
+        RootAccessPanel()
+
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Server usage", fontWeight = FontWeight.Medium)
             Text("App RAM: " + formatBytes(appRam))
