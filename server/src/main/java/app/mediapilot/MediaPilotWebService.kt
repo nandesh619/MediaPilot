@@ -740,6 +740,13 @@ class MediaPilotWebService : Service() {
                             val torrentId = MediaPilotResourceOwnershipStore(this@MediaPilotWebService).use { ownership ->
                                 ownership.withResourceLock {
                                     val addedId = engine.addMagnet(best.result.magnetUri!!, File(filesDir, "downloads"), isNsfw = isNsfwDownload)
+                                    // Legacy queue rows may predate account ownership. Preserve Root
+                                    // ownership before attaching the requesting account to that hash.
+                                    if (!ownership.hasOwners(addedId, OwnedResourceType.DOWNLOAD) &&
+                                        principal.role != MediaPilotRole.ROOT
+                                    ) {
+                                        ownership.assignLocked(addedId, OwnedResourceType.DOWNLOAD, "legacy-owner")
+                                    }
                                     ownership.assignLocked(addedId, OwnedResourceType.DOWNLOAD, principal.userId)
                                     addedId
                                 }
