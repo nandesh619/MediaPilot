@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -796,12 +797,23 @@ private fun DiscoverScreen(
     ) {
         item {
             Spacer(Modifier.height(8.dp))
-            Text("Discover", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-            Text(
-                "Search TMDB for movies and TV shows.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("YOUR NEXT WATCH", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text("Discover", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Search movies and series, then let MediaPilot find the right release.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
         item {
             OutlinedTextField(
@@ -810,7 +822,8 @@ private fun DiscoverScreen(
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 label = { Text("Movie or TV show") },
-                placeholder = { Text("Enter a title") }
+                placeholder = { Text("Search by title…") },
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -858,7 +871,9 @@ private fun DiscoverScreen(
         items(results, key = { "${it.mediaType}-${it.id}" }) { title ->
             androidx.compose.material3.Card(
                 onClick = { onTitleSelected(title) },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
             ) {
                 TitleCard(title)
             }
@@ -877,39 +892,41 @@ private fun DiscoverScreen(
 
 @Composable
 private fun TitleCard(title: TmdbTitle) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            if (title.posterUrl != null) {
-                AsyncImage(
-                    model = title.posterUrl,
-                    contentDescription = "Poster for ${title.title}",
-                    modifier = Modifier.size(width = 88.dp, height = 132.dp)
-                )
-            } else {
-                Surface(
-                    modifier = Modifier.size(width = 88.dp, height = 132.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    BoxPosterPlaceholder()
-                }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        if (title.posterUrl != null) {
+            AsyncImage(
+                model = title.posterUrl,
+                contentDescription = "Poster for ${title.title}",
+                modifier = Modifier.size(width = 88.dp, height = 132.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+            )
+        } else {
+            Surface(
+                modifier = Modifier.size(width = 88.dp, height = 132.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+            ) {
+                BoxPosterPlaceholder()
             }
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f)) {
-                Text(title.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(
-                    listOfNotNull(title.year, "★ ${"%.1f".format(title.voteAverage)}").joinToString(" · "),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    title.overview.ifBlank { "No overview available." },
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 5
-                )
-            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+            Text(title.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                listOfNotNull(title.year, "★ ${"%.1f".format(title.voteAverage)}").joinToString(" · "),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                title.overview.ifBlank { "No overview available." },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 4
+            )
         }
     }
 }
