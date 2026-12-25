@@ -52,6 +52,7 @@ class MediaPilotTorrentService : Service() {
     override fun onCreate() {
         super.onCreate()
         MediaPilotLogStore(this).record("INFO", "TORRENT_SERVICE", "Torrent service created")
+        MediaPilotLogStore(this).record("INFO", "IMPORT", "Import recovery coordinator initialized")
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
         foregroundActive = true
@@ -93,7 +94,9 @@ class MediaPilotTorrentService : Service() {
                 // Identify queued media before recovery moves files. Also revisit
                 // completed jobs so a missing/late TMDB key never loses catalogue metadata.
                 planQueuedImports()
+                MediaPilotLogStore(this@MediaPilotTorrentService).record("INFO", "IMPORT", "Interrupted import recovery started")
                 val summary = importRecovery.runOnce()
+                MediaPilotLogStore(this@MediaPilotTorrentService).record("INFO", "IMPORT", "Interrupted import recovery completed · ${summary.failed} failed · ${summary.needsReview} need review")
                 registerCompletedImports()
                 if (summary.needsReview > 0 || summary.failed > 0) {
                     updateNotificationText("Import recovery: ${summary.needsReview} need review, ${summary.failed} retrying")
@@ -164,10 +167,13 @@ class MediaPilotTorrentService : Service() {
                                     }
                                 }
                                 planQueuedImports()
-                                importRecovery.runOnce()
+                                importRecovery.runOnce().also { summary ->
+                                    MediaPilotLogStore(this@MediaPilotTorrentService).record("INFO", "IMPORT", "Periodic import recovery completed · ${summary.failed} failed · ${summary.needsReview} need review")
+                                }
                                 registerCompletedImports()
                             }.onFailure { recoveryFailure ->
-                                updateNotificationText("Import recovery needs attention: " +
+                                MediaPilotLogStore(this@MediaPilotTorrentService).record("ERROR", "IMPORT", "Periodic import recovery failed: ${recoveryFailure.javaClass.simpleName}")
+                        updateNotificationText("Import recovery needs attention: " +
                                     (recoveryFailure.message ?: recoveryFailure.javaClass.simpleName))
                             }
                             lastImportRecoveryAt = now
@@ -218,6 +224,7 @@ class MediaPilotTorrentService : Service() {
     private suspend fun planQueuedImports() {
         val pendingJobs = importJobStore.listJobsNeedingMetadata()
         if (pendingJobs.isEmpty()) return
+        MediaPilotLogStore(this).record("INFO", "IMPORT", "Media identification started · ${pendingJobs.size} queued jobs")
         val apiKey = getSharedPreferences("mediapilot", MODE_PRIVATE)
             .getString("tmdb_api_key", "").orEmpty().trim()
         val client = TmdbClient()
@@ -281,6 +288,7 @@ class MediaPilotTorrentService : Service() {
                 }
                 importJobStore.updateMetadataJson(job.id, metadata.toString())
             } catch (failure: Exception) {
+                MediaPilotLogStore(this).record("ERROR", "IMPORT", "Media identification failed: ${failure.javaClass.simpleName}")
                 updateNotificationText("Media identification will retry: " +
                     (failure.message ?: failure.javaClass.simpleName))
             }
@@ -307,6 +315,7 @@ class MediaPilotTorrentService : Service() {
                 } else {
                     "tv:$tmdbId:$seasonNumber:$episode:${job.id}"
                 }
+                MediaPilotLogStore(this).record("INFO", "IMPORT", "Completed import added to library catalogue")
                 catalog.upsert(LibraryCatalogItem(
                     id = itemId,
                     tmdbId = tmdbId,
