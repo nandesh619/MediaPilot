@@ -52,7 +52,7 @@ data class SubtitleCandidate(
         "${language.lowercase()}|${releaseName.trim().lowercase().replace(Regex("\\s+"), " ")}"
 }
 
-enum class SubtitleProviderAuthentication { NONE, ACCOUNT_AND_API_KEY }
+enum class SubtitleProviderAuthentication { NONE, API_KEY, ACCOUNT_AND_API_KEY }
 
 interface SubtitleProvider {
     val id: String
