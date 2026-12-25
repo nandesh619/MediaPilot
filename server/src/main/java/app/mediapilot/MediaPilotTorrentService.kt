@@ -120,7 +120,7 @@ class MediaPilotTorrentService : Service() {
                         val torrents = currentEngine.snapshots()
                         val newestDiagnostic = currentEngine.diagnostics().firstOrNull().orEmpty()
                         if (newestDiagnostic.isNotBlank() && newestDiagnostic != lastLoggedEngineDiagnostic) {
-                            MediaPilotLogStore(this@MediaPilotTorrentService).record("WARN", "TORRENT_ENGINE", newestDiagnostic)
+                            MediaPilotLogStore(this@MediaPilotTorrentService).recordIfChanged("WARN", "TORRENT_ENGINE", newestDiagnostic)
                             lastLoggedEngineDiagnostic = newestDiagnostic
                         }
                         val activeDownloads = torrents.count { !it.paused && !it.finished }
