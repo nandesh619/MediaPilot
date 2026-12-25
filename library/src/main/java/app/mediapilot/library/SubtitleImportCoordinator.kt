@@ -11,6 +11,8 @@ class SubtitleImportCoordinator(context: Context) {
     private val credentials = SubtitleCredentialStore(context)
     private val writer = SafSubtitleFileWriter(context)
 
+    fun isConfigured(): Boolean = !credentials.get("opensubtitles_api_key").isNullOrBlank()
+
     suspend fun process(
         job: ImportJob,
         metadata: JSONObject

@@ -369,6 +369,7 @@ class MediaPilotTorrentService : Service() {
 
                 // Subtitle work is independent of media import/cataloguing. It is
                 // retried on a bounded schedule and never changes the completed job.
+                if (!subtitleCoordinator.isConfigured()) return@forEach
                 val previousStatus = metadata.optString("subtitle_status")
                 if (previousStatus == "saved" || previousStatus == "already_exists") return@forEach
                 val lastAttempt = metadata.optLong("subtitle_attempted_at", 0L)
