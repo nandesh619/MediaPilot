@@ -20,7 +20,7 @@ internal fun releasedMonitorClaim(current: MonitorClaimState, message: String): 
     if (current.state != "download_queued") null
     else current.copy(state = "waiting", message = message)
 
-internal object MonitorRecordStore {
+object MonitorRecordStore {
     private val lock = Any()
 
     private fun records(context: Context): Pair<android.content.SharedPreferences, JSONArray> {
