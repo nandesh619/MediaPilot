@@ -20,6 +20,7 @@ import app.mediapilot.library.MediaFilenameParser
 import app.mediapilot.library.MediaImportPlanner
 import app.mediapilot.library.MediaImportPlanStatus
 import app.mediapilot.library.LibraryCatalogStore
+import app.mediapilot.library.NsfwClassification
 import app.mediapilot.library.LibraryCatalogItem
 import app.mediapilot.library.CatalogAvailability
 import app.mediapilot.tmdb.TmdbClient
