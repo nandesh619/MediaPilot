@@ -22,7 +22,8 @@ class SubtitleImportCoordinator(context: Context) {
         val username = credentials.get("opensubtitles_username")
         val password = credentials.get("opensubtitles_password")
         return try {
-            val provider = OpenSubtitlesProvider(apiKey, username, password)
+            val providers = listOf<SubtitleProvider>(SubF2MProvider(), OpenSubtitlesProvider(apiKey, username, password))
+            val registry = SubtitleProviderRegistry(providers)
             val mediaType = when (metadata.optString("media_type")) {
                 "movie" -> SubtitleMediaType.MOVIE
                 "tv" -> SubtitleMediaType.EPISODE
@@ -43,11 +44,12 @@ class SubtitleImportCoordinator(context: Context) {
                 releaseName = job.relativePath.substringAfterLast('/').substringBeforeLast('.'),
                 languages = setOf("en")
             )
-            val candidates = provider.search(query)
+            val candidates = registry.search(query).candidates
             val best = candidates.sortedWith(
                 compareByDescending<SubtitleCandidate> { it.exactHashMatch }
                     .thenByDescending { it.rating ?: -1.0 }
             ).firstOrNull() ?: return SubtitleImportStatus.NO_MATCH
+            val provider = providers.first { it.id == best.providerId }
             val download = provider.download(best)
             when (writer.writeBesideVideo(
                 Uri.parse(job.destinationTreeUri), job.relativePath, "en", download
