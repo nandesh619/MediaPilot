@@ -10,7 +10,7 @@ This implementation adds persistent accounts, session authentication, native acc
 - Unknown role values fail closed when records are read.
 
 ## Credential handling
-- New passwords require at least 4 characters; existing password hashes remain valid.
+- New passwords require at least 6 characters; existing password hashes remain valid.
 - Passwords use PBKDF2-HMAC-SHA256 with a unique random 128-bit salt, 600,000 iterations, and a 256-bit derived key.
 - Plaintext passwords are never written to the database.
 - Session tokens contain 256 bits of cryptographically secure randomness. Only SHA-256 fingerprints are stored.
@@ -76,7 +76,7 @@ Protected routes accept Bearer sessions, while the legacy token remains a Root-e
 The MediaPilot website is the primary account interface. It uses the account API and browser-tab session storage:
 - First-run setup checks a public endpoint that reveals only whether Root enrollment has happened.
 - Initial Root enrollment requires the existing owner-held legacy token once. The website sends it only to the enrollment endpoint and does not persist it.
-- Sign-in uses username/password and receives a Bearer session. The website stores the session in sessionStorage, not localStorage, and validates it with GET /api/v1/auth/me on page load.
+- Sign-in uses username/password and receives a Bearer session. By default, the website stores the session in sessionStorage. If the user selects “Keep me signed in on this device”, the bearer session is stored in localStorage instead and validated with GET /api/v1/auth/me on page load. Logout clears both stores.
 - Logout revokes the server session and clears browser session state.
 - Root sees administration, indexer, system and user-management navigation. Root can create Normal/Restricted accounts, disable accounts, and control NSFW permission for Normal accounts.
 - Restricted users never receive NSFW navigation. Normal users see it only when server-side NSFW permission is enabled.
