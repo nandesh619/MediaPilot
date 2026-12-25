@@ -44,6 +44,7 @@ import app.mediapilot.server.mediaStreamRoutes
 import app.mediapilot.server.CpuCounters
 import app.mediapilot.server.CpuUsageCalculator
 import app.mediapilot.server.OwnedResourceType
+import app.mediapilot.logging.MediaPilotLogStore
 import androidx.documentfile.provider.DocumentFile
 import android.net.Uri
 import android.os.StatFs
@@ -61,6 +62,7 @@ class MediaPilotWebService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        MediaPilotLogStore(this).record("INFO", "WEB_SERVER", "Web server service created")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -81,6 +83,7 @@ class MediaPilotWebService : Service() {
         }
 
         startForeground(NOTIFICATION_ID, buildNotification())
+        MediaPilotLogStore(this).record("INFO", "WEB_SERVER", "Starting local web server")
         if (server == null) {
             server = runCatching { MediaPilotServerRuntime(PORT).start {
                 routing {
@@ -1306,15 +1309,35 @@ class MediaPilotWebService : Service() {
                         MediaPilotTorrentService.engine?.diagnostics().orEmpty().forEach { rows.put(it) }
                         call.respondText(JSONObject().put("api_version", "v1").put("entries", rows).toString(), ContentType.Application.Json)
                     }
+                    get("/api/v1/logs") {
+                        if (requireRootSession(call) == null) return@get
+                        val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, 2000) ?: 500
+                        val entries = JSONArray().apply {
+                            MediaPilotLogStore(this@MediaPilotWebService).read(limit).forEach { entry ->
+                                put(JSONObject().put("timestamp", entry.timestamp).put("level", entry.level)
+                                    .put("source", entry.source).put("message", entry.message)
+                                    .put("display_time", entry.displayTime()))
+                            }
+                        }
+                        call.respondText(JSONObject().put("api_version", "v1").put("entries", entries).toString(), ContentType.Application.Json)
+                    }
+                    delete("/api/v1/logs") {
+                        if (requireRootSession(call) == null) return@delete
+                        MediaPilotLogStore(this@MediaPilotWebService).clear()
+                        MediaPilotLogStore(this@MediaPilotWebService).record("WARN", "AUDIT", "Root cleared the event log")
+                        call.respondText(JSONObject().put("api_version", "v1").put("status", "cleared").toString(), ContentType.Application.Json)
+                    }
                 }
             } }.getOrElse { failure ->
                 android.util.Log.e("MediaPilotWebService", "Web server failed to start", failure)
+                MediaPilotLogStore(this).record("ERROR", "WEB_SERVER", "Server start failed: ${failure.message ?: failure.javaClass.simpleName}")
                 getSharedPreferences("mediapilot", MODE_PRIVATE).edit().putBoolean(RUNNING_PREF, false).apply()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
                 return START_NOT_STICKY
             }
             getSharedPreferences("mediapilot", MODE_PRIVATE).edit().putBoolean(RUNNING_PREF, true).apply()
+            MediaPilotLogStore(this).record("INFO", "WEB_SERVER", "Web server listening on port $PORT")
         }
         return START_STICKY
     }
