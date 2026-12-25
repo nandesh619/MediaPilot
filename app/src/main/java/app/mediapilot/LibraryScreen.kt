@@ -8,6 +8,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
@@ -65,9 +66,21 @@ fun LibraryScreen(engine: app.mediapilot.torrent.MediaPilotTorrentEngine, modifi
     }
 
     if (titles.isEmpty()) {
-        Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Library", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-            Text("Movies and TV shows you add will appear here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Library", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("YOUR COLLECTION", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text("Your media starts here.", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Movies and TV shows you add or monitor will appear here. Once a download is imported, it becomes part of your library.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
     } else {
         LazyVerticalGrid(
@@ -79,12 +92,28 @@ fun LibraryScreen(engine: app.mediapilot.torrent.MediaPilotTorrentEngine, modifi
         ) {
             items(titles, key = { it.id }) { title ->
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    AsyncImage(
-                        model = title.poster.takeIf { it.isNotBlank() },
-                        contentDescription = title.title,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
-                        contentScale = ContentScale.Crop
-                    )
+                    if (title.poster.isNotBlank()) {
+                        AsyncImage(
+                            model = title.poster,
+                            contentDescription = title.title,
+                            modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f)
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = androidx.compose.ui.Alignment.Center
+                            ) {
+                                Text("MEDIA", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
                     Text(title.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 2)
                     if (title.year.isNotBlank()) Text(title.year, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
