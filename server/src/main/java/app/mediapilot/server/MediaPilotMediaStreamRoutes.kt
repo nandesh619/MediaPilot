@@ -17,7 +17,7 @@ import java.io.EOFException
 import java.io.InputStream
 
 /**
- * The app supplies authorization/catalogue/storage resolution. This module owns
+ * The Android service adapter supplies authorization/catalogue/storage resolution. This module owns
  * HTTP semantics and streams only the requested bytes; it never accepts a path
  * or document URI from the client.
  */
