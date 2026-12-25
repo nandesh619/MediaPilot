@@ -113,7 +113,7 @@ class MediaPilotTorrentEngine(
                     restoreFailures["resume-save"] = failure.message ?: failure.javaClass.simpleName
                     recordDiagnostic("Resume save failed: " + (failure.message ?: failure.javaClass.simpleName))
                 } finally {
-                    runCatching { finishShutdownResume(alert.handle().infoHash().toHex()) }
+                    runCatching { finishShutdownResume(alert.handle().infoHash().toHex().lowercase()) }
                 }
             } else if (alert is SaveResumeDataFailedAlert) {
                 val id = runCatching { alert.handle().infoHash().toHex().lowercase() }.getOrNull()
@@ -323,7 +323,7 @@ class MediaPilotTorrentEngine(
             val activeSnapshots = session.torrentHandles.mapNotNull { handle ->
                 if (!handle.isValid) return@mapNotNull null
                 val status = handle.status(TorrentHandle.QUERY_NAME)
-                val id = handle.infoHash().toHex().lowercase().lowercase().lowercase()
+                val id = handle.infoHash().toHex().lowercase()
                 val flags = status.flags()
                 val pausedFlag = flags.and_(TorrentFlags.PAUSED).nonZero()
                 val autoManaged = flags.and_(TorrentFlags.AUTO_MANAGED).nonZero()
