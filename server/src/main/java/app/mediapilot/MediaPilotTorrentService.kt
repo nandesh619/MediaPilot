@@ -380,8 +380,9 @@ class MediaPilotTorrentService : Service() {
     private fun updateDownloadWakeLock(needed: Boolean) {
         val lock = downloadWakeLock ?: run {
             val power = getSystemService(POWER_SERVICE) as PowerManager
-            power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MediaPilot:Downloads")
-                .also { downloadWakeLock = it }
+            power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MediaPilot:Downloads").apply {
+                setReferenceCounted(false)
+            }.also { downloadWakeLock = it }
         }
         if (needed && !lock.isHeld) lock.acquire(WAKE_LOCK_RENEWAL_MS)
         else if (needed && lock.isHeld) lock.acquire(WAKE_LOCK_RENEWAL_MS)
