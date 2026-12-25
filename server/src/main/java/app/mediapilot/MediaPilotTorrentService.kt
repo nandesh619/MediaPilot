@@ -331,41 +331,66 @@ class MediaPilotTorrentService : Service() {
         }
     }
 
-    private fun registerCompletedImports() {
+    private suspend fun registerCompletedImports() {
         val catalog = LibraryCatalogStore(this)
+        val subtitleCoordinator = app.mediapilot.library.SubtitleImportCoordinator(this)
         try {
             importJobStore.listCompletedJobs().forEach { job ->
                 val metadata = runCatching { JSONObject(job.metadataJson ?: return@forEach) }
                     .getOrNull() ?: return@forEach
-                if (metadata.optBoolean("catalogued") ||
-                    metadata.optString("status") != MediaImportPlanStatus.READY.name
-                ) return@forEach
+                if (metadata.optString("status") != MediaImportPlanStatus.READY.name) return@forEach
                 val tmdbId = metadata.optInt("tmdb_id", -1).takeIf { it > 0 } ?: return@forEach
                 val mediaType = metadata.optString("media_type")
                     .takeIf { it == "movie" || it == "tv" } ?: return@forEach
                 val destinationUri = job.destinationUri ?: return@forEach
-                val episode = metadata.optJSONArray("episodes")?.optInt(0) ?: 0
-                val seasonNumber = metadata.optInt("season", -1).takeIf { it >= 0 } ?: 0
-                val itemId = if (mediaType == "movie") {
-                    "movie:$tmdbId:${job.id}"
-                } else {
-                    "tv:$tmdbId:$seasonNumber:$episode:${job.id}"
+                if (!metadata.optBoolean("catalogued")) {
+                    val episode = metadata.optJSONArray("episodes")?.optInt(0) ?: 0
+                    val seasonNumber = metadata.optInt("season", -1).takeIf { it >= 0 } ?: 0
+                    val itemId = if (mediaType == "movie") {
+                        "movie:$tmdbId:${job.id}"
+                    } else {
+                        "tv:$tmdbId:$seasonNumber:$episode:${job.id}"
+                    }
+                    catalog.upsert(LibraryCatalogItem(
+                        id = itemId,
+                        tmdbId = tmdbId,
+                        mediaType = mediaType,
+                        title = metadata.optString("title"),
+                        year = metadata.optInt("year", -1).takeIf { it > 0 },
+                        relativePath = job.relativePath,
+                        documentUri = destinationUri,
+                        volumeId = job.destinationVolumeId,
+                        availability = CatalogAvailability.AVAILABLE,
+                        nsfwClassification = if (job.isNsfw) NsfwClassification.NSFW else NsfwClassification.SAFE
+                    ))
+                    metadata.put("catalogued", true)
+                    importJobStore.updateMetadataJson(job.id, metadata.toString())
                 }
-                MediaPilotLogStore(this).record("INFO", "IMPORT", "Completed import added to library catalogue")
-                catalog.upsert(LibraryCatalogItem(
-                    id = itemId,
-                    tmdbId = tmdbId,
-                    mediaType = mediaType,
-                    title = metadata.optString("title"),
-                    year = metadata.optInt("year", -1).takeIf { it > 0 },
-                    relativePath = job.relativePath,
-                    documentUri = destinationUri,
-                    volumeId = job.destinationVolumeId,
-                    availability = CatalogAvailability.AVAILABLE,
-                    nsfwClassification = if (job.isNsfw) NsfwClassification.NSFW else NsfwClassification.SAFE
-                ))
-                metadata.put("catalogued", true)
+
+                // Subtitle work is independent of media import/cataloguing. It is
+                // retried on a bounded schedule and never changes the completed job.
+                val previousStatus = metadata.optString("subtitle_status")
+                if (previousStatus == "saved" || previousStatus == "already_exists") return@forEach
+                val lastAttempt = metadata.optLong("subtitle_attempted_at", 0L)
+                val retryDelay = if (previousStatus == "failed") SUBTITLE_FAILURE_RETRY_MS
+                    else SUBTITLE_NO_MATCH_RETRY_MS
+                if (lastAttempt > 0L && System.currentTimeMillis() - lastAttempt < retryDelay) return@forEach
+
+                val result = subtitleCoordinator.process(job, metadata)
+                if (result == app.mediapilot.library.SubtitleImportStatus.NOT_CONFIGURED) return@forEach
+                metadata.put("subtitle_status", when (result) {
+                    app.mediapilot.library.SubtitleImportStatus.SAVED -> "saved"
+                    app.mediapilot.library.SubtitleImportStatus.ALREADY_EXISTS -> "already_exists"
+                    app.mediapilot.library.SubtitleImportStatus.NO_MATCH -> "no_match"
+                    app.mediapilot.library.SubtitleImportStatus.FAILED -> "failed"
+                    app.mediapilot.library.SubtitleImportStatus.NOT_CONFIGURED -> "not_configured"
+                })
+                metadata.put("subtitle_attempted_at", System.currentTimeMillis())
                 importJobStore.updateMetadataJson(job.id, metadata.toString())
+                MediaPilotLogStore(this).record(
+                    if (result == app.mediapilot.library.SubtitleImportStatus.FAILED) "WARN" else "INFO",
+                    "SUBTITLES", "OpenSubtitles processing: ${result.name.lowercase()}"
+                )
             }
         } finally {
             catalog.close()
@@ -500,6 +525,8 @@ class MediaPilotTorrentService : Service() {
         private const val MONITOR_INTERVAL_MS = 1_000L
         private const val RESUME_SAVE_INTERVAL_MS = 60_000L
         private const val IMPORT_RECOVERY_INTERVAL_MS = 30_000L
+        private const val SUBTITLE_FAILURE_RETRY_MS = 6 * 60 * 60 * 1000L
+        private const val SUBTITLE_NO_MATCH_RETRY_MS = 24 * 60 * 60 * 1000L
         private const val HEALTHY_RESET_INTERVAL_MS = 30_000L
         private const val SERVICE_SHUTDOWN_TIMEOUT_MS = 10_000L
         private const val SERVICE_SHUTDOWN_WAIT_MS = 30_000L

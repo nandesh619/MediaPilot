@@ -243,6 +243,48 @@ class MediaPilotWebService : Service() {
                             store.close()
                         }
                     }
+                    get("/api/v1/admin/subtitles/opensubtitles") {
+                        requireRootSession(call) ?: return@get
+                        val secrets = app.mediapilot.library.SubtitleCredentialStore(this@MediaPilotWebService)
+                        call.respondText(
+                            JSONObject().put("api_version", "v1")
+                                .put("configured", !secrets.get("opensubtitles_api_key").isNullOrBlank())
+                                .put("account_configured", !secrets.get("opensubtitles_username").isNullOrBlank() &&
+                                    !secrets.get("opensubtitles_password").isNullOrBlank())
+                                .put("provider", "opensubtitles").toString(),
+                            ContentType.Application.Json
+                        )
+                    }
+                    put("/api/v1/admin/subtitles/opensubtitles") {
+                        requireRootSession(call) ?: return@put
+                        val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
+                        if (body == null || !body.has("api_key")) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_SUBTITLE_SETTINGS",
+                                "Provide api_key. username and password are optional.")
+                            return@put
+                        }
+                        val apiKey = body.optString("api_key").trim()
+                        if (apiKey.length > 512) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_API_KEY", "API key is too long")
+                            return@put
+                        }
+                        val username = body.optString("username").trim()
+                        val password = body.optString("password")
+                        if (username.length > 256 || password.length > 512) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_CREDENTIALS", "OpenSubtitles credentials are too long")
+                            return@put
+                        }
+                        val secrets = app.mediapilot.library.SubtitleCredentialStore(this@MediaPilotWebService)
+                        secrets.put("opensubtitles_api_key", apiKey)
+                        secrets.put("opensubtitles_username", username)
+                        secrets.put("opensubtitles_password", password)
+                        call.respondText(
+                            JSONObject().put("api_version", "v1").put("configured", apiKey.isNotBlank())
+                                .put("account_configured", username.isNotBlank() && password.isNotBlank())
+                                .put("status", "saved").toString(),
+                            ContentType.Application.Json
+                        )
+                    }
                     get("/api/v1/admin/users") {
                         val session = requireRootSession(call) ?: return@get
                         val store = MediaPilotAccountStore(this@MediaPilotWebService)
