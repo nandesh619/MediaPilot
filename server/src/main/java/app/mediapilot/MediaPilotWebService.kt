@@ -87,6 +87,27 @@ class MediaPilotWebService : Service() {
         if (server == null) {
             server = runCatching { MediaPilotServerRuntime(PORT).start {
                 routing {
+                    intercept(ApplicationCallPipeline.Call) {
+                        val path = call.request.path()
+                        val method = call.request.httpMethod.value
+                        val startedAt = System.currentTimeMillis()
+                        try {
+                            proceed()
+                            if (path.startsWith("/api/") && path != "/api/v1/logs") {
+                                val status = call.response.status()?.value ?: 200
+                                MediaPilotLogStore(this@MediaPilotWebService).record(
+                                    if (status >= 500) "ERROR" else if (status >= 400) "WARN" else "INFO",
+                                    "HTTP",
+                                    "$method $path → $status · ${System.currentTimeMillis() - startedAt} ms"
+                                )
+                            }
+                        } catch (failure: Throwable) {
+                            MediaPilotLogStore(this@MediaPilotWebService).record(
+                                "ERROR", "HTTP", "$method $path failed · ${failure.javaClass.simpleName}"
+                            )
+                            throw failure
+                        }
+                    }
                     get("/") { call.respondText(assets.open("mediapilot-web.html").bufferedReader().use { it.readText() }, ContentType.Text.Html) }
 
                     get("/api/v1/auth/status") {
