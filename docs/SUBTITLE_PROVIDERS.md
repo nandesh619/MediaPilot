@@ -1,41 +1,57 @@
-# Subtitle providers
+# Headless subtitle pipeline
 
-MediaPilot supports public no-account sources and optional credentialed sources. Public providers remain usable when no subtitle account is configured. Credentialed providers must be independently enabled and configured by the user.
+Subtitle discovery and saving run inside the MediaPilot headless server after a video import is completed. The Android control UI and Kodi client do not scrape subtitle sites.
 
-## Provider targets
+## Implemented in this branch
 
-| Provider | Content focus | Access model | Priority |
-| --- | --- | --- | --- |
-| TVSubtitles | TV episodes | Public website scraping | High |
-| YIFY Subtitles | Movies | Public website scraping | High |
-| SubF2M | Movies and TV | Public website scraping | High |
-| AnimeTosho | Anime episodes | Public feed and public subtitle attachments | Anime-only |
-| OpenSubtitles.com | Movies and TV | User account plus API key; authenticated API | Optional |
+- OpenSubtitles.com REST provider with API-key authentication.
+- Optional OpenSubtitles account login to use the user's download allowance; API-key-only mode remains supported subject to anonymous limits.
+- English-only search by title, year, TMDB ID and episode coordinates.
+- Filters machine-translated and foreign-parts-only entries.
+- Ranks exact movie-hash matches first when a provider supplies that metadata, then rating.
+- Supports direct subtitle downloads and ZIP archives containing SRT/ASS/SSA/VTT/SUB.
+- Limits subtitle payloads to 5 MiB and verifies saved bytes with SHA-256.
+- Saves beside the imported video through the existing SAF library tree. Existing subtitles are never overwritten.
+- Retries provider failures after six hours and no-match results after 24 hours. Subtitle failure never rolls back or deletes the imported video.
+- Stores the API key and optional account credentials encrypted using an Android Keystore AES-GCM key.
 
-The first four are no-account targets. OpenSubtitles.com is included as an optional authenticated provider; it is not an anonymous source and must not be required for the others to work. The user supplies their own account/API credentials. Do not create accounts automatically.
+## Configure OpenSubtitles
 
-These are implementation targets, not a claim that adapters are already working. Verify current API access, account requirements, quotas, terms, markup, download behavior, and regional access during implementation and testing.
+The Root account can read provider status:
 
-## Authentication and configuration
+`GET /api/v1/admin/subtitles/opensubtitles`
 
-- Each provider declares its authentication requirement: NONE or ACCOUNT_AND_API_KEY.
-- Keep public providers functional when OpenSubtitles is unconfigured, rate-limited, unavailable, or authentication fails.
-- Store OpenSubtitles credentials in encrypted app-private settings; never hardcode, log, export, or include them in CI artifacts.
-- Respect OpenSubtitles API terms, rate limits, attribution requirements, and account limits. Do not share credentials between users.
-- Do not add other paid-only or account-required sources unless explicitly approved.
+Configure or update credentials:
 
-## Architecture and behavior
+`PUT /api/v1/admin/subtitles/opensubtitles`
 
-- Each website/API gets an independent SubtitleProvider adapter.
-- Implement adapters independently; do not copy Bazarr/Subliminal source code. Bazarr is GPL-3.0 licensed and is a behavioral reference only.
-- Search English subtitles first. Reject non-English, machine-translated, and foreign-parts-only candidates where those properties are exposed.
-- Match movies and episodes using TMDB identity, title/year, season/episode, release name, and video hash when available. Do not trust title-only matches without a confidence threshold.
-- Normalize results, deduplicate them across providers, and rank centrally. Prefer exact release/hash matches, trusted/high-rated results, then matching video metadata.
-- Download to a temporary file, validate subtitle text/archive format and size, then write beside the media using MediaNamingStrategy.subtitlePath and SAF document-tree permissions.
-- Never overwrite an existing subtitle silently. A provider failure, authentication failure, or disconnected storage must not interrupt media import or delete the video.
-- Respect website terms, robots/rate limits, and server backoff. Do not bypass authentication, paywalls, CAPTCHA, or access controls.
+JSON body:
 
-## Current implementation status
+```json
+{
+  "api_key": "YOUR_OPEN_SUBTITLES_API_KEY",
+  "username": "OPTIONAL_ACCOUNT_USERNAME",
+  "password": "OPTIONAL_ACCOUNT_PASSWORD"
+}
+```
 
-- Provider interface, registry, and authentication requirement metadata are present.
-- TVSubtitles, YIFY Subtitles, SubF2M, AnimeTosho, and OpenSubtitles.com are provider targets only. Their Kotlin adapters, parser/API tests, provider health handling, credential settings, safe SAF writer, and post-import trigger remain to be implemented.
+The API key is required. Username and password are optional. Without account login, OpenSubtitles applies its anonymous download allowance. Credentials are encrypted at rest and never returned by the status endpoint.
+
+## Provider roadmap and current availability
+
+| Provider | Current status | Notes |
+| --- | --- | --- |
+| OpenSubtitles.com | Implemented | API key required; account login optional |
+| SubF2M | Not implemented | Public website; independent adapter and fixtures still required |
+| YTS Subtitles | Not implemented | Movie-focused public website; markup/download flow needs adapter |
+| TVSubtitles | Deferred | Its search endpoints have been reported removed/unstable; do not count it as available until verified |
+| AnimeTosho | Archive only / excluded from live providers | New content updates stopped in May 2026; not a reliable live subtitle source |
+
+Do not display a provider as active until its adapter, parser tests and download path are implemented and verified. Public website scraping must respect site terms, rate limits and access controls. Do not bypass login walls, paywalls, CAPTCHA or anti-bot controls.
+
+## Remaining work
+
+- Implement and test SubF2M and YTS Subtitles adapters independently.
+- Add provider health and per-provider enable/disable controls.
+- Add download fixtures and real-device validation on removable SAF storage.
+- Add UI fields to the Root dashboard for configuring OpenSubtitles without exposing secrets in API responses.
