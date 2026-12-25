@@ -23,11 +23,11 @@ internal class TorrentQueueRegistration(
         }
         if (existing != null) {
             val canonicalEntry = existing.copy(id = id, isNsfw = existing.isNsfw || isNsfw)
-            if (!existing.id.equals(id, ignoreCase = true)) {
-                // Commit the canonical row before removing its legacy identity. If
-                // removal fails, startup reconciliation collapses both rows again.
+            if (canonicalEntry != existing) {
+                // Persist category changes even when the info-hash is already canonical.
+                // Commit the canonical row before removing any legacy identity.
                 upsert(canonicalEntry)
-                remove(existing.id)
+                if (!existing.id.equals(id, ignoreCase = true)) remove(existing.id)
             }
             if (!isActive(id)) activate(canonicalEntry)
             return id
