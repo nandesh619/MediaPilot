@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "MediaPilot"
-include(":app", ":core", ":tmdb", ":providers", ":indexer", ":torrent", ":library", ":server")
+include(":app", ":core", ":tmdb", ":providers", ":indexer", ":torrent", ":library", ":server", ":logging")
