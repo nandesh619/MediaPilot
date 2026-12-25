@@ -206,7 +206,7 @@ private fun MediaPilotApp(
             val newest = diagnostics.firstOrNull().orEmpty()
             if (newest.isNotBlank() && newest != lastPersistedDiagnostic) {
                 lastPersistedDiagnostic = newest
-                if (MediaPilotTorrentService.engine == null) logStore.record("WARN", "TORRENT_ENGINE", newest)
+                logStore.recordIfChanged("WARN", "TORRENT_ENGINE", newest)
             }
             persistedLogs = logStore.read(300)
             delay(2000)
