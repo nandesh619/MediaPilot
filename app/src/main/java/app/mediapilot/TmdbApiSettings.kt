@@ -29,7 +29,10 @@ private const val TMDB_API_KEY = "api_key"
 internal fun TmdbApiSettings() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(TMDB_PREFS, android.content.Context.MODE_PRIVATE) }
-    var savedKey by remember { mutableStateOf(prefs.getString(TMDB_API_KEY, null).orEmpty()) }
+    // A locally saved key takes precedence; otherwise use the key injected by CI.
+    var savedKey by remember {
+        mutableStateOf(prefs.getString(TMDB_API_KEY, null) ?: BuildConfig.TMDB_API_KEY)
+    }
     var input by remember { mutableStateOf("") }
     var reveal by remember { mutableStateOf(false) }
     var validating by remember { mutableStateOf(false) }
@@ -42,8 +45,9 @@ internal fun TmdbApiSettings() {
     ) {
         Text("TMDB API v3", style = MaterialTheme.typography.titleLarge)
         Text(
-            if (savedKey.isBlank()) "No API key saved. Add your TMDB API v3 key to enable metadata lookups."
-            else "An API key is saved on this device. Enter a new key to replace it.",
+            if (savedKey.isBlank()) "No API key configured. Add your TMDB API v3 key to enable metadata lookups."
+            else if (prefs.contains(TMDB_API_KEY)) "A device-specific API key is saved. Enter a new key to replace it."
+            else "TMDB API key supplied by the build. Enter a device-specific key to override it.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

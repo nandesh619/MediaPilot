@@ -108,6 +108,7 @@ jobs:
         env:
           MEDIAPILOT_KEYSTORE_PASSWORD: ${{ secrets.MEDIAPILOT_KEYSTORE_PASSWORD }}
           MEDIAPILOT_KEY_PASSWORD: ${{ secrets.MEDIAPILOT_KEY_PASSWORD }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: gradle assembleDebug -PbuildNumber=${{ github.run_number }} -PgitSha=${{ github.sha }}
       - name: Name APK with traceable build identity
         id: build_identity

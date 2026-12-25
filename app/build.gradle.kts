@@ -6,6 +6,8 @@ plugins {
 
 val buildNumber = providers.gradleProperty("buildNumber").orElse("local").get()
 val gitSha = providers.gradleProperty("gitSha").orElse("local").get().take(12)
+val tmdbApiKey = providers.environmentVariable("TMDB_API_KEY").orElse("").get()
+val escapedTmdbApiKey = tmdbApiKey.replace("\\", "\\\\").replace("\"", "\\\"")
 
 val ciKeystorePath = System.getenv("MEDIAPILOT_KEYSTORE_PATH")
 val ciKeystorePassword = System.getenv("MEDIAPILOT_KEYSTORE_PASSWORD")
@@ -25,6 +27,7 @@ android {
         versionName = "0.4.0"
         buildConfigField("String", "BUILD_NUMBER", "\"$buildNumber\"")
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
+        buildConfigField("String", "TMDB_API_KEY", "\"$escapedTmdbApiKey\"")
     }
     signingConfigs {
         if (hasCiSigning) {
