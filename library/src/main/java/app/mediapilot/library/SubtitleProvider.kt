@@ -6,7 +6,6 @@ import kotlinx.coroutines.coroutineScope
 
 enum class SubtitleMediaType { MOVIE, EPISODE }
 
-/** Metadata sent to every provider by the headless server. */
 data class SubtitleSearchQuery(
     val mediaType: SubtitleMediaType,
     val title: String,
@@ -30,7 +29,6 @@ data class SubtitleSearchQuery(
     }
 }
 
-/** Normalized result; provider-specific raw data must not leak into the pipeline. */
 data class SubtitleCandidate(
     val providerId: String,
     val id: String,
@@ -50,18 +48,12 @@ data class SubtitleCandidate(
         require(rating == null || rating in 0.0..10.0) { "Subtitle rating must be between 0 and 10." }
     }
 
-    /** Stable cross-provider key used to collapse duplicate releases. */
     fun deduplicationKey(): String =
         "${language.lowercase()}|${releaseName.trim().lowercase().replace(Regex("\\s+"), " ")}"
 }
 
-/** Authentication requirements declared by each subtitle source. */
-enum class SubtitleProviderAuthentication {
-    NONE,
-    ACCOUNT_AND_API_KEY
-}
+enum class SubtitleProviderAuthentication { NONE, ACCOUNT_AND_API_KEY }
 
-/** Independent adapter for a subtitle website or API. */
 interface SubtitleProvider {
     val id: String
     val displayName: String
@@ -87,16 +79,17 @@ data class SubtitleDownload(
 }
 
 data class SubtitleProviderFailure(val providerId: String, val reason: String)
-
 data class SubtitleSearchSummary(
     val candidates: List<SubtitleCandidate>,
     val failures: List<SubtitleProviderFailure>
 )
 
-/**
- * Searches providers concurrently but isolates provider failures. A site outage
- * cannot cancel healthy providers. Cancellation of the server job still propagates.
- */
+private sealed interface ProviderSearchOutcome {
+    data class Success(val candidates: List<SubtitleCandidate>) : ProviderSearchOutcome
+    data class Failure(val failure: SubtitleProviderFailure) : ProviderSearchOutcome
+}
+
+/** Concurrent search with per-provider failure isolation and cross-provider deduplication. */
 class SubtitleProviderRegistry(providers: List<SubtitleProvider>) {
     private val registered = providers.associateBy { it.id }
 
@@ -116,45 +109,44 @@ class SubtitleProviderRegistry(providers: List<SubtitleProvider>) {
         query: SubtitleSearchQuery,
         enabledIds: Set<String> = registered.keys
     ): SubtitleSearchSummary = coroutineScope {
-        val results = enabled(enabledIds).map { provider ->
+        val outcomes = enabled(enabledIds).map { provider ->
             async {
                 try {
-                    provider.search(query).filter { candidate ->
-                        candidate.providerId == provider.id &&
-                            candidate.language.equals("en", ignoreCase = true) &&
-                            !candidate.machineTranslated &&
-                            !candidate.foreignPartsOnly
-                    }.map { provider to it }
+                    ProviderSearchOutcome.Success(
+                        provider.search(query).filter { candidate ->
+                            candidate.providerId == provider.id &&
+                                query.languages.any { it.equals(candidate.language, ignoreCase = true) } &&
+                                !candidate.machineTranslated &&
+                                !candidate.foreignPartsOnly
+                        }
+                    )
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
-                    emptyList<Pair<SubtitleProvider, SubtitleCandidate>>() to
-                        SubtitleProviderFailure(provider.id, failure.message ?: failure.javaClass.simpleName)
+                    ProviderSearchOutcome.Failure(
+                        SubtitleProviderFailure(
+                            provider.id,
+                            failure.message ?: failure.javaClass.simpleName
+                        )
+                    )
                 }
             }
         }.awaitAll()
 
-        val candidates = results.flatMap { result ->
-            if (result is Pair<*, *>) emptyList() else emptyList()
-        }
-        // Keep provider failures and candidates in separate, typed collections.
-        val allCandidates = mutableListOf<SubtitleCandidate>()
-        val failures = mutableListOf<SubtitleProviderFailure>()
-        results.forEach { result ->
-            when (result) {
-                is List<*> -> result.filterIsInstance<Pair<SubtitleProvider, SubtitleCandidate>>()
-                    .forEach { allCandidates += it.second }
-                is Pair<*, *> -> (result.second as? SubtitleProviderFailure)?.let(failures::add)
-            }
-        }
-        val deduplicated = LinkedHashMap<String, SubtitleCandidate>()
-        allCandidates.forEach { candidate ->
+        val candidates = outcomes.filterIsInstance<ProviderSearchOutcome.Success>()
+            .flatMap { it.candidates }
+        val failures = outcomes.filterIsInstance<ProviderSearchOutcome.Failure>()
+            .map { it.failure }
+
+        val unique = LinkedHashMap<String, SubtitleCandidate>()
+        candidates.forEach { candidate ->
             val key = candidate.deduplicationKey()
-            val existing = deduplicated[key]
-            if (existing == null || candidate.exactHashMatch && !existing.exactHashMatch ||
-                (candidate.rating ?: -1.0) > (existing.rating ?: -1.0)
-            ) deduplicated[key] = candidate
+            val previous = unique[key]
+            if (previous == null ||
+                (candidate.exactHashMatch && !previous.exactHashMatch) ||
+                ((candidate.rating ?: -1.0) > (previous.rating ?: -1.0))
+            ) unique[key] = candidate
         }
-        SubtitleSearchSummary(deduplicated.values.toList(), failures)
+        SubtitleSearchSummary(unique.values.toList(), failures)
     }
 }
