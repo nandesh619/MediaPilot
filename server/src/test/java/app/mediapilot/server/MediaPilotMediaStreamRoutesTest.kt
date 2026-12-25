@@ -58,7 +58,7 @@ class MediaPilotMediaStreamRoutesTest {
         assertEquals(HttpStatusCode.PartialContent, response.status)
         assertEquals("bytes 3-6/10", response.headers[HttpHeaders.ContentRange])
         assertEquals("4", response.headers[HttpHeaders.ContentLength])
-        assertArrayEquals("3456".toByteArray(), response.bodyAsBytes())
+        assertArrayEquals("3456".toByteArray(), response.bodyAsText().toByteArray())
     }
 
     @Test fun unsatisfiableRangeReturns416() = testApplication {
@@ -166,5 +166,6 @@ class MediaPilotMediaStreamRoutesTest {
         assertEquals(HttpStatusCode.PartialContent, response.status)
         assertEquals("bytes 4999999998-4999999999/5000000000", response.headers[HttpHeaders.ContentRange])
         assertEquals(expectedOffset, actualOffset)
-        assertArrayEquals("XY".toByteArray(), response.bodyAsBytes())
+        assertArrayEquals("XY".toByteArray(), response.bodyAsText().toByteArray())
     }
+}
