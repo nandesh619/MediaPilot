@@ -89,8 +89,16 @@ class MonitoringWorker(context: Context, params: WorkerParameters) : CoroutineWo
                             if (!MonitorRecordStore.isClaimed(applicationContext, id)) {
                                 null
                             } else {
-                                val torrentId = readyEngine.addMagnet(best.result.magnetUri!!, File(applicationContext.filesDir, "downloads"))
-                                if (ownerId.isNotBlank()) ownershipStore.assignLocked(torrentId, OwnedResourceType.DOWNLOAD, ownerId)
+                                val isNsfw = item.optString("category").equals("nsfw", ignoreCase = true)
+                                val torrentId = readyEngine.addMagnet(
+                                    best.result.magnetUri!!,
+                                    File(applicationContext.filesDir, "downloads"),
+                                    isNsfw = isNsfw
+                                )
+                                ownershipStore.assignLocked(
+                                    torrentId, OwnedResourceType.DOWNLOAD,
+                                    ownerId.ifBlank { "legacy-owner" }
+                                )
                                 MonitorRecordStore.finishGrab(
                                     applicationContext, id, true, "Download queued: " + best.result.releaseTitle
                                 )
