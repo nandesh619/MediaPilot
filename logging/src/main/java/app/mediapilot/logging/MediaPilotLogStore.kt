@@ -26,7 +26,12 @@ class MediaPilotLogStore(context: Context) {
     fun record(level: String, source: String, message: String) {
         val safeLevel = level.uppercase(Locale.US).take(12)
         val safeSource = source.take(48)
-        val safeMessage = message.replace(Regex("[\\r\\n\\t]+"), " ").take(1200)
+        val safeMessage = message
+            .replace(Regex("(?i)https?://[^\\s]+"), "[url redacted]")
+            .replace(Regex("(?i)magnet:\\?[^\\s]+"), "[magnet redacted]")
+            .replace(Regex("(?i)bearer\\s+[^\\s]+"), "Bearer [redacted]")
+            .replace(Regex("[\\r\\n\\t]+"), " ")
+            .take(1200)
         synchronized(lock) {
             file.parentFile?.mkdirs()
             if (file.exists() && file.length() >= MAX_BYTES) {
