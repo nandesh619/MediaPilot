@@ -1,6 +1,7 @@
 package app.mediapilot.server
 
 import android.content.Context
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
