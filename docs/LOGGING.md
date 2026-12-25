@@ -4,9 +4,11 @@ MediaPilot stores a bounded local event journal in the app's no-backup internal 
 
 ### Recorded events
 
-- HTTP API method, route path, response status and elapsed time. Query strings, authorization headers and request bodies are deliberately excluded.
+- HTTP API method, route path, response status and elapsed time. Routes are categorized as SECURITY, PROVIDER, DOWNLOAD, IMPORT, STORAGE, PLAYBACK, STREAMING, MONITOR or general HTTP. Query strings, authorization headers and request bodies are deliberately excluded.
+- Application process and launcher activity startup, uncaught fatal exceptions, and web-server start/stop requests.
+- Wanted-title and RSS background worker start/completion/failure, plus import recovery, media identification and catalogue registration.
 - Web and torrent foreground-service lifecycle.
-- Native torrent-engine start/recovery events and libtorrent diagnostics observed by the background service.
+- Native torrent-engine start/recovery events and libtorrent diagnostics observed by the background service; the UI adds a fallback diagnostic only if the engine is not attached to the service.
 - Provider search/status diagnostics surfaced by the native search screen.
 - Log-clear audit event.
 
@@ -21,4 +23,4 @@ Each record contains a Unix epoch-millisecond timestamp, level, source and bound
 
 ### Privacy and limits
 
-Never pass passwords, bearer tokens, magnet links, query strings, media file contents or request bodies to the log store. The journal is local to the Android app and is not uploaded. It is intentionally bounded and is diagnostic history, not a tamper-proof security audit system. The Web viewer and physical-device storage behavior still require validation on the Realme Pad.
+Never pass passwords, bearer tokens, magnet links, query strings, media file contents or request bodies to the log store. The journal is local to the Android app and is not uploaded. It is intentionally bounded and is diagnostic history, not a tamper-proof security audit system. API classification tests cover route-to-event mapping; Root-versus-user authorization still depends on the existing Root session guard and requires integration validation. The Web viewer and physical-device storage behavior still require validation on the Realme Pad.
