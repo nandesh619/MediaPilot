@@ -27,7 +27,7 @@ class MediaPilotCredentialSecurityTest {
 
     @Test fun acceptsSixCharacterPasswordsAndRejectsShorterPasswords() {
         val digest = MediaPilotCredentialSecurity.hashPassword("abcdef".toCharArray())
-        assertTrue(MediaPilotCredentialSecurity.verifyPassword("abcd".toCharArray(), digest))
+        assertTrue(MediaPilotCredentialSecurity.verifyPassword("abcdef".toCharArray(), digest))
         assertThrows(IllegalArgumentException::class.java) {
             MediaPilotCredentialSecurity.hashPassword("abcde".toCharArray())
         }
