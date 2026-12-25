@@ -10,22 +10,6 @@
         android:label="MediaPilot"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
-        <service
-            android:name=".MediaPilotWebService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Hosts the user-enabled MediaPilot search interface on the local network" />
-        </service>
-        <service
-            android:name=".MediaPilotTorrentService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Maintains user-requested peer-to-peer media downloads in the background" />
-        </service>
         <activity
             android:name=".MainActivity"
             android:exported="true">
