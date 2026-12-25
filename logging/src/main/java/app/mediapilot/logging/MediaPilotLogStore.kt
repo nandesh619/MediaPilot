@@ -18,7 +18,24 @@ internal fun sanitizeMediaPilotLogMessage(message: String): String = message
 
 /** Small, append-only diagnostic journal. Secrets and request bodies must never be passed here. */
 class MediaPilotLogStore(context: Context) {
-    private val file = File(File(context.noBackupFilesDir, "mediapilot-logs"), "events.jsonl")
+    private val appContext = context.applicationContext
+    private val file = File(File(appContext.noBackupFilesDir, "mediapilot-logs"), "events.jsonl")
+
+    companion object {
+        const val LOGGING_ENABLED_PREF = "logging_enabled"
+        private const val MAX_BYTES = 2L * 1024L * 1024L
+        private val lock = Any()
+        private val recentEvents = mutableMapOf<String, Long>()
+
+        fun isEnabled(context: Context): Boolean =
+            context.applicationContext.getSharedPreferences("mediapilot", Context.MODE_PRIVATE)
+                .getBoolean(LOGGING_ENABLED_PREF, true)
+
+        fun setEnabled(context: Context, enabled: Boolean) {
+            context.applicationContext.getSharedPreferences("mediapilot", Context.MODE_PRIVATE)
+                .edit().putBoolean(LOGGING_ENABLED_PREF, enabled).apply()
+        }
+    }
 
     data class Entry(
         val timestamp: Long,
@@ -48,6 +65,7 @@ class MediaPilotLogStore(context: Context) {
     }
 
     fun record(level: String, source: String, message: String) {
+        if (!isEnabled(appContext)) return
         val safeLevel = level.uppercase(Locale.US).take(12)
         val safeSource = source.take(48)
         val safeMessage = sanitizeMediaPilotLogMessage(message)
@@ -97,9 +115,4 @@ class MediaPilotLogStore(context: Context) {
         "${it.displayTime()} [${it.level}] [${it.source}] ${it.message}"
     }
 
-    companion object {
-        private const val MAX_BYTES = 2L * 1024L * 1024L
-        private val lock = Any()
-        private val recentEvents = mutableMapOf<String, Long>()
-    }
 }
