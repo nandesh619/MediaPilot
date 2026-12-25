@@ -118,6 +118,7 @@ private fun HeadlessServerControls(
     var address by remember { mutableStateOf(localDashboardAddress()) }
     var accessToken by remember { mutableStateOf(prefs.getString(MediaPilotWebService.TOKEN_PREF, null).orEmpty()) }
     var revealToken by remember { mutableStateOf(false) }
+    var loggingEnabled by remember { mutableStateOf(MediaPilotLogStore.isEnabled(context)) }
     var appRam by remember { mutableStateOf(0L) }
     var totalRam by remember { mutableStateOf(0L) }
     var availableRam by remember { mutableStateOf(0L) }
@@ -224,6 +225,22 @@ private fun HeadlessServerControls(
         ControlPanelCard {
             Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 Text("Settings & diagnostics",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Headless Mode logging")
+                        Text(if (loggingEnabled) "Diagnostic logging is enabled" else "Routine diagnostic logging is paused", color=Color(0xFFA1A1AA), style=MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = loggingEnabled, onCheckedChange = { enabled ->
+                        if (enabled) {
+                            MediaPilotLogStore.setEnabled(context, true)
+                            MediaPilotLogStore(context).record("INFO", "LOGGING", "Headless Mode logging enabled")
+                        } else {
+                            MediaPilotLogStore(context).record("INFO", "LOGGING", "Headless Mode logging disabled")
+                            MediaPilotLogStore.setEnabled(context, false)
+                        }
+                        loggingEnabled = enabled
+                    })
+                }
                 TmdbApiSettings()
                 androidx.compose.material3.HorizontalDivider(color=Color(0xFF343438))
                 LibraryStorageSettings()
