@@ -1,18 +1,19 @@
 package app.mediapilot.library
 
-/**
- * A no-account subtitle website adapter.
- *
- * Initial MediaPilot providers must be usable without registration, API keys,
- * paid plans, or user credentials. Implementations fetch public pages and
- * public download links only.
- */
+/** Authentication requirements declared by each subtitle source. */
+enum class SubtitleProviderAuthentication {
+    NONE,
+    ACCOUNT_AND_API_KEY
+}
+
+/** Independent adapter for a subtitle website or API. */
 interface SubtitleProvider {
     val id: String
     val displayName: String
+    val authentication: SubtitleProviderAuthentication
+        get() = SubtitleProviderAuthentication.NONE
 
     suspend fun search(query: SubtitleSearchQuery): List<SubtitleCandidate>
-
     suspend fun download(candidate: SubtitleCandidate): SubtitleDownload
 }
 
@@ -30,10 +31,7 @@ data class SubtitleDownload(
     }
 }
 
-/**
- * Runs enabled providers independently. One site being down must not stop
- * other providers from returning candidates.
- */
+/** Runs enabled providers independently; one provider failure must not stop others. */
 class SubtitleProviderRegistry(providers: List<SubtitleProvider>) {
     private val registered = providers.associateBy { it.id }
 
