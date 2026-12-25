@@ -1617,8 +1617,10 @@ class MediaPilotWebService : Service() {
         try {
             stoppingServer?.stop(500, 1000)
         } catch (failure: Exception) {
+            MediaPilotLogStore(this).record("ERROR", "WEB_SERVER", "Web server shutdown failed: ${failure.javaClass.simpleName}")
             android.util.Log.w("MediaPilotWebService", "Web server shutdown reported an error", failure)
         } finally {
+            MediaPilotLogStore(this).record("INFO", "WEB_SERVER", "Web server service stopped")
             getSharedPreferences("mediapilot", MODE_PRIVATE).edit()
                 .putBoolean(RUNNING_PREF, false).apply()
             super.onDestroy()
