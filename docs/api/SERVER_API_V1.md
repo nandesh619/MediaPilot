@@ -52,7 +52,10 @@ Clients should branch on `error.code`, not parse the message. HTTP status codes 
 | GET / POST | `/api/v1/admin/users` | Root | List or create users |
 | PATCH | `/api/v1/admin/users/{id}/access` | Root | Update enabled and NSFW permission |
 | DELETE | `/api/v1/admin/users/{id}` | Root | Delete a non-Root account |
-| GET | `/api/v1/health` | Authorized | Server and torrent-engine health |\n| GET | `/api/v1/search?q=...&type=movie\\|tv` | Authorized | Search TMDB; adult results remain permission-filtered |\n| GET | `/api/v1/metadata/{type}/{id}` | Authorized | Read metadata for one movie or TV item |\n| GET / PUT | `/api/v1/playback/{id}` | Authorized, NSFW-filtered | Read or update per-user playback state |
+| GET | `/api/v1/health` | Authorized | Server and torrent-engine health |
+| GET | `/api/v1/search?q=...&type=movie` or `type=tv` | Authorized | Search TMDB; adult results remain permission-filtered |
+| GET | `/api/v1/metadata/{type}/{id}` | Authorized | Read metadata for one movie or TV item |
+| GET / PUT | `/api/v1/playback/{id}` | Authorized, NSFW-filtered | Read or update per-user playback state |
 | GET | `/api/v1/settings` | Root | Read server-wide release defaults |
 | PUT | `/api/v1/settings` | Root | Save server-wide release defaults |
 | GET | `/api/v1/storage` | Root | Read library and download storage availability |
