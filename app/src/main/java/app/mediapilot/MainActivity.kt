@@ -21,7 +21,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -33,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -65,7 +71,7 @@ class MainActivity : ComponentActivity() {
         // whenever the user opens MediaPilot. The switch below provides manual control.
         startMediaPilotServices()
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            MaterialTheme(colorScheme = darkColorScheme(primary=Color(0xFFE87532),secondary=Color(0xFFF28B42),background=Color(0xFF101113),surface=Color(0xFF1B1C1F),onBackground=Color(0xFFF4F4F5),onSurface=Color(0xFFF4F4F5))) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     HeadlessServerControls(
                         onStart = { startMediaPilotServices() },
@@ -155,116 +161,78 @@ private fun HeadlessServerControls(
         }
     }
 
-    Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp)
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("MediaPilot", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Text("Headless media server", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                if (webRunning && torrentReady) "Server running" else if (webRunning || torrentReady) "Starting services…" else "Server stopped",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text("Web dashboard: " + if (webRunning) "Running" else "Stopped")
-            Text("Torrent engine: " + if (torrentReady) "Ready" else "Starting / stopped")
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Server enabled", fontWeight = FontWeight.Medium)
-                Text("On by default · switch off to stop services", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=18.dp,vertical=22.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                Surface(color=Color(0xFF30231D),shape=MaterialTheme.shapes.large){Text("MP",Modifier.padding(horizontal=13.dp,vertical=11.dp),color=Color(0xFFF28B42),fontWeight=FontWeight.Bold)}
+                Column { Text("MediaPilot",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold); Text("SERVER CONTROL",style=MaterialTheme.typography.labelSmall,color=Color(0xFF9A9AA1)) }
             }
-            Switch(
-                checked = enabled,
-                onCheckedChange = { checked ->
-                    enabled = checked
-                    if (checked) onStart() else onStop()
+            Surface(color=if(webRunning&&torrentReady) Color(0xFF173B2B) else Color(0xFF3B2B1D),shape=MaterialTheme.shapes.large){Text(if(webRunning&&torrentReady)"● ONLINE" else "● OFFLINE",Modifier.padding(horizontal=11.dp,vertical=7.dp),color=if(webRunning&&torrentReady) Color(0xFF78D6A0) else Color(0xFFFFB66D),style=MaterialTheme.typography.labelMedium)}
+        }
+        ControlPanelCard {
+            Column(verticalArrangement=Arrangement.spacedBy(9.dp)) {
+                Text(if(webRunning&&torrentReady)"Your server is running" else if(webRunning||torrentReady)"Starting services…" else "Your server is stopped",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+                Text("Your MediaPilot services at a glance.",color=Color(0xFFA1A1AA),style=MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+                    OutlinedButton(onStart,enabled=!enabled,modifier=Modifier.weight(1f)){Text("Start")}
+                    OutlinedButton(onStop,enabled=enabled,modifier=Modifier.weight(1f)){Text("Stop")}
+                    Button(onRestart,enabled=enabled,modifier=Modifier.weight(1f)){Text("Restart")}
                 }
-            )
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Owner / server access token", fontWeight = FontWeight.Medium)
-            Text(if (revealToken) accessToken.ifBlank { "Token will be created when server starts" } else if (accessToken.isBlank()) "Token will be created when server starts" else "••••••••••••••••••••••••")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { revealToken = !revealToken }, enabled = accessToken.isNotBlank()) { Text(if (revealToken) "Hide" else "Reveal") }
-                Button(onClick = {
-                    if (accessToken.isNotBlank()) {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("MediaPilot server token", accessToken))
-                        Toast.makeText(context, "Access token copied", Toast.LENGTH_SHORT).show()
-                    }
-                }, enabled = accessToken.isNotBlank()) { Text("Copy") }
-                Button(onClick = {
-                    if (accessToken.isNotBlank()) {
-                        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                            .putExtra(Intent.EXTRA_SUBJECT, "MediaPilot server access")
-                            .putExtra(Intent.EXTRA_TEXT, "MediaPilot dashboard: " + address + "\nAccess token: " + accessToken)
-                        context.startActivity(Intent.createChooser(send, "Share server access"))
-                    }
-                }, enabled = accessToken.isNotBlank()) { Text("Share") }
-            }
-            Text("Treat this token like a password. Anyone with it can access your server.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-
-        RootAccessPanel()
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Server usage", fontWeight = FontWeight.Medium)
-            Text("App RAM: " + formatBytes(appRam))
-            Text("Device RAM: " + formatBytes(totalRam - availableRam) + " used / " + formatBytes(totalRam) + " total")
-            Text("CPU: " + (cpuPercent?.let { String.format(Locale.US, "%.1f%%", it) } ?: "Measuring…"))
-            Text("Network received: " + formatBytes(rxBytes) + " · " + formatBytes(rxRate) + "/s")
-            Text("Network sent: " + formatBytes(txBytes) + " · " + formatBytes(txRate) + "/s")
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Dashboard address", fontWeight = FontWeight.Medium)
-            Text(
-                if (webRunning) address else "Start the server to open the dashboard",
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Text("Open this address from a device on the same network.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            val ipAddress = address.removePrefix("http://").substringBefore(":")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("MediaPilot IP address", ipAddress))
-                    Toast.makeText(context, "IP address copied", Toast.LENGTH_SHORT).show()
-                }, enabled = ipAddress != "Device IP unavailable") { Text("Copy IP") }
-                Button(onClick = {
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                        .putExtra(Intent.EXTRA_SUBJECT, "MediaPilot server IP")
-                        .putExtra(Intent.EXTRA_TEXT, "MediaPilot server IP: $ipAddress\nDashboard: $address")
-                    context.startActivity(Intent.createChooser(send, "Share server IP"))
-                }, enabled = ipAddress != "Device IP unavailable") { Text("Share IP") }
-                Button(onClick = {
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("MediaPilot dashboard URL", address))
-                    Toast.makeText(context, "Dashboard URL copied", Toast.LENGTH_SHORT).show()
-                }, enabled = webRunning) { Text("Copy URL") }
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)){Text("Web dashboard");Text(if(webRunning)"Running · port 8787" else "Stopped",color=Color(0xFFA1A1AA),style=MaterialTheme.typography.bodySmall)}
+                    Text(if(torrentReady)"Torrent engine ready" else "Torrent engine starting",color=if(torrentReady) Color(0xFF78D6A0) else Color(0xFFFFB66D),style=MaterialTheme.typography.labelSmall)
+                }
             }
         }
-
-        TmdbApiSettings()
-        LibraryStorageSettings()
-
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = onStart, enabled = !enabled) { Text("Start") }
-            Button(onClick = onRestart, enabled = enabled) { Text("Restart") }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            MetricTile("CPU",cpuPercent?.let{String.format(Locale.US,"%.0f%%",it)}?:"—",Modifier.weight(1f))
+            MetricTile("APP RAM",formatBytes(appRam),Modifier.weight(1f))
+            MetricTile("DEVICE RAM",if(totalRam>0)formatBytes(totalRam-availableRam) else "—",Modifier.weight(1f))
         }
-        Spacer(modifier = Modifier.weight(1f))
-        Text("MediaPilot services run in the background. Use the web dashboard for discovery, library, users and administration.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("v${BuildConfig.VERSION_NAME} · build ${BuildConfig.BUILD_NUMBER}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        ControlPanelCard {
+            Column(verticalArrangement=Arrangement.spacedBy(9.dp)) {
+                Text("Dashboard address",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                Text(if(webRunning)address else "Start the server to open the dashboard",color=Color(0xFFE7E7EA))
+                Text("Open this address from a device on the same network.",color=Color(0xFF9A9AA1),style=MaterialTheme.typography.bodySmall)
+                val ipAddress=address.removePrefix("http://").substringBefore(":")
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                    OutlinedButton(onClick={val cb=context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager;cb.setPrimaryClip(ClipData.newPlainText("MediaPilot IP address",ipAddress));Toast.makeText(context,"IP address copied",Toast.LENGTH_SHORT).show()},enabled=ipAddress!="Device IP unavailable",modifier=Modifier.weight(1f)){Text("Copy IP")}
+                    OutlinedButton(onClick={val send=Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT,"MediaPilot server IP").putExtra(Intent.EXTRA_TEXT,"MediaPilot server IP: $ipAddress\nDashboard: $address");context.startActivity(Intent.createChooser(send,"Share server IP"))},enabled=ipAddress!="Device IP unavailable",modifier=Modifier.weight(1f)){Text("Share IP")}
+                    OutlinedButton(onClick={val cb=context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager;cb.setPrimaryClip(ClipData.newPlainText("MediaPilot dashboard URL",address));Toast.makeText(context,"Dashboard URL copied",Toast.LENGTH_SHORT).show()},enabled=webRunning,modifier=Modifier.weight(1f)){Text("Copy URL")}
+                }
+            }
+        }
+        ControlPanelCard {
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text("Owner / server access token",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                Text(if(revealToken)accessToken.ifBlank{"Token will be created when server starts"} else if(accessToken.isBlank())"Token will be created when server starts" else "••••••••••••••••••••••••")
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+                    OutlinedButton(onClick={revealToken=!revealToken},enabled=accessToken.isNotBlank(),modifier=Modifier.weight(1f)){Text(if(revealToken)"Hide" else "Reveal")}
+                    OutlinedButton(onClick={if(accessToken.isNotBlank()){val cb=context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager;cb.setPrimaryClip(ClipData.newPlainText("MediaPilot server token",accessToken));Toast.makeText(context,"Access token copied",Toast.LENGTH_SHORT).show()}},enabled=accessToken.isNotBlank(),modifier=Modifier.weight(1f)){Text("Copy")}
+                    OutlinedButton(onClick={if(accessToken.isNotBlank()){val send=Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT,"MediaPilot server access").putExtra(Intent.EXTRA_TEXT,"MediaPilot dashboard: $address\nAccess token: $accessToken");context.startActivity(Intent.createChooser(send,"Share server access"))}},enabled=accessToken.isNotBlank(),modifier=Modifier.weight(1f)){Text("Share")}
+                }
+                Text("Treat this token like a password. Anyone with it can access your server.",color=Color(0xFF9A9AA1),style=MaterialTheme.typography.bodySmall)
+            }
+        }
+        ControlPanelCard {
+            Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                Text("Network activity",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                Text("Received  "+formatBytes(rxRate)+"/s  ·  Total "+formatBytes(rxBytes),color=Color(0xFFD4D4D8),style=MaterialTheme.typography.bodySmall)
+                Text("Sent  "+formatBytes(txRate)+"/s  ·  Total "+formatBytes(txBytes),color=Color(0xFFD4D4D8),style=MaterialTheme.typography.bodySmall)
+            }
+        }
+        ControlPanelCard {
+            Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                Text("Settings & diagnostics",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                TmdbApiSettings()
+                androidx.compose.material3.HorizontalDivider(color=Color(0xFF343438))
+                LibraryStorageSettings()
+                androidx.compose.material3.HorizontalDivider(color=Color(0xFF343438))
+                RootAccessPanel()
+            }
+        }
+        Text("Use the web dashboard for discovery, library, users and administration.",color=Color(0xFF9A9AA1),style=MaterialTheme.typography.bodySmall)
+        Text("v"+BuildConfig.VERSION_NAME+" · build "+BuildConfig.BUILD_NUMBER,color=Color(0xFF77777F),style=MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -296,4 +264,22 @@ private fun formatBytes(bytes: Long): String {
     var index = -1
     do { value /= 1024.0; index++ } while (value >= 1024.0 && index < units.lastIndex)
     return String.format(Locale.US, "%.1f %s", value, units[index])
+}
+
+
+@androidx.compose.runtime.Composable
+private fun ControlPanelCard(content: @androidx.compose.runtime.Composable () -> Unit) {
+    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF1B1C1F)),shape=MaterialTheme.shapes.extraLarge) {
+        Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){content()}
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun MetricTile(label:String,value:String,modifier:Modifier=Modifier) {
+    Card(modifier,colors=CardDefaults.cardColors(containerColor=Color(0xFF202124)),shape=MaterialTheme.shapes.large) {
+        Column(Modifier.fillMaxWidth().padding(11.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            Text(label,style=MaterialTheme.typography.labelSmall,color=Color(0xFFA1A1AA))
+            Text(value,style=MaterialTheme.typography.titleMedium,color=Color(0xFFF4F4F5),fontWeight=FontWeight.Bold)
+        }
+    }
 }
