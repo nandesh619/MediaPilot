@@ -23,6 +23,12 @@ class MediaPilotMediaStreamRoutesTest {
             !authorized -> MediaStreamResolution.Rejected(
                 HttpStatusCode.Unauthorized, "UNAUTHORIZED", "A valid session is required"
             )
+            id == "adult" -> MediaStreamResolution.Rejected(
+                HttpStatusCode.NotFound, "LIBRARY_ITEM_NOT_FOUND", "Media does not exist"
+            )
+            id == "offline" -> MediaStreamResolution.Rejected(
+                HttpStatusCode.ServiceUnavailable, "MEDIA_STORAGE_OFFLINE", "Media storage is unavailable"
+            )
             id == "missing" -> MediaStreamResolution.Rejected(
                 HttpStatusCode.NotFound, "LIBRARY_ITEM_NOT_FOUND", "Media does not exist"
             )
@@ -95,3 +101,17 @@ class MediaPilotMediaStreamRoutesTest {
         assertTrue(response.bodyAsText().contains("LIBRARY_ITEM_NOT_FOUND"))
     }
 }
+
+    @Test fun restrictedCatalogueItemIsIndistinguishableFromMissingItem() = testApplication {
+        application { routing { mediaStreamRoutes(resolver()) } }
+        val response = client.get("/api/v1/library/adult/stream")
+        assertEquals(HttpStatusCode.NotFound, response.status)
+        assertTrue(response.bodyAsText().contains("LIBRARY_ITEM_NOT_FOUND"))
+    }
+
+    @Test fun offlineStorageReturnsServiceUnavailable() = testApplication {
+        application { routing { mediaStreamRoutes(resolver()) } }
+        val response = client.get("/api/v1/library/offline/stream")
+        assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
+        assertTrue(response.bodyAsText().contains("MEDIA_STORAGE_OFFLINE"))
+    }
