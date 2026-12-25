@@ -42,7 +42,7 @@ The API key is required. Username and password are optional. Without account log
 | Provider | Current status | Notes |
 | --- | --- | --- |
 | OpenSubtitles.com | Implemented | API key required; account login optional |
-| SubF2M | Not implemented | Public website; independent adapter and fixtures still required |
+| SubF2M | Implemented; CI pending | Public English page search and archive download; needs live-device validation |
 | YTS Subtitles | Not implemented | Movie-focused public website; markup/download flow needs adapter |
 | TVSubtitles | Deferred | Its search endpoints have been reported removed/unstable; do not count it as available until verified |
 | AnimeTosho | Archive only / excluded from live providers | New content updates stopped in May 2026; not a reliable live subtitle source |
@@ -51,7 +51,8 @@ Do not display a provider as active until its adapter, parser tests and download
 
 ## Remaining work
 
-- Implement and test SubF2M and YTS Subtitles adapters independently.
+- Add parser fixtures and live-device tests for SubF2M; website markup can change.
+- Implement and test the YTS Subtitles adapter independently.
 - Add provider health and per-provider enable/disable controls.
 - Add download fixtures and real-device validation on removable SAF storage.
 - Add UI fields to the Root dashboard for configuring OpenSubtitles without exposing secrets in API responses.
