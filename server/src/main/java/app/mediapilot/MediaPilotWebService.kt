@@ -45,6 +45,7 @@ import app.mediapilot.server.CpuCounters
 import app.mediapilot.server.CpuUsageCalculator
 import app.mediapilot.server.OwnedResourceType
 import app.mediapilot.logging.MediaPilotLogStore
+import app.mediapilot.logging.classifyMediaPilotApiEvent
 import androidx.documentfile.provider.DocumentFile
 import android.net.Uri
 import android.os.StatFs
@@ -95,15 +96,17 @@ class MediaPilotWebService : Service() {
                             proceed()
                             if (path.startsWith("/api/") && path != "/api/v1/logs") {
                                 val status = call.response.status()?.value ?: 200
+                                val event = classifyMediaPilotApiEvent(method, path, status)
                                 MediaPilotLogStore(this@MediaPilotWebService).record(
-                                    if (status >= 500) "ERROR" else if (status >= 400) "WARN" else "INFO",
-                                    "HTTP",
+                                    event.level,
+                                    event.source,
                                     "$method $path → $status · ${System.currentTimeMillis() - startedAt} ms"
                                 )
                             }
                         } catch (failure: Throwable) {
+                            val event = classifyMediaPilotApiEvent(method, path, 500)
                             MediaPilotLogStore(this@MediaPilotWebService).record(
-                                "ERROR", "HTTP", "$method $path failed · ${failure.javaClass.simpleName}"
+                                "ERROR", event.source, "$method $path failed · ${failure.javaClass.simpleName}"
                             )
                             throw failure
                         }
