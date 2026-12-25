@@ -7,6 +7,15 @@ import app.mediapilot.logging.MediaPilotLogStore
 class MediaPilotApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Seed the server's existing TMDB preference from the CI-provided key.
+        // A key already configured on the device always takes precedence.
+        val tmdbKey = BuildConfig.TMDB_API_KEY
+        if (tmdbKey.isNotBlank()) {
+            val serverPrefs = getSharedPreferences("mediapilot", MODE_PRIVATE)
+            if (serverPrefs.getString("tmdb_api_key", "").isNullOrBlank()) {
+                serverPrefs.edit().putString("tmdb_api_key", tmdbKey).apply()
+            }
+        }
         val logs = MediaPilotLogStore(this)
         logs.record("INFO", "APP", "Application process started")
         val previous = Thread.getDefaultUncaughtExceptionHandler()

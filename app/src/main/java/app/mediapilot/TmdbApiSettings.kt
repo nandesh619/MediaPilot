@@ -72,6 +72,8 @@ internal fun TmdbApiSettings() {
                         try {
                             TmdbClient().validateApiKey(input.trim())
                             prefs.edit().putString(TMDB_API_KEY, input.trim()).apply()
+                            context.getSharedPreferences("mediapilot", android.content.Context.MODE_PRIVATE)
+                                .edit().putString("tmdb_api_key", input.trim()).apply()
                             savedKey = input.trim()
                             input = ""
                             reveal = false
@@ -90,7 +92,9 @@ internal fun TmdbApiSettings() {
             Button(
                 onClick = {
                     prefs.edit().remove(TMDB_API_KEY).apply()
-                    savedKey = ""
+                    context.getSharedPreferences("mediapilot", android.content.Context.MODE_PRIVATE)
+                        .edit().putString("tmdb_api_key", BuildConfig.TMDB_API_KEY).apply()
+                    savedKey = BuildConfig.TMDB_API_KEY
                     input = ""
                     message = "TMDB API key cleared from this device."
                 },
