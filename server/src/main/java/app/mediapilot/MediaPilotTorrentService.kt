@@ -177,6 +177,9 @@ class MediaPilotTorrentService : Service() {
                                             }
                                         }
                                     }
+                                } else if (lastLoggedStorageState != "not_configured") {
+                                    MediaPilotLogStore(this@MediaPilotTorrentService).record("WARN", "STORAGE", "Library storage is not configured")
+                                    lastLoggedStorageState = "not_configured"
                                 }
                                 planQueuedImports()
                                 importRecovery.runOnce().also { summary ->
