@@ -20,6 +20,7 @@ import app.mediapilot.library.MediaFilenameParser
 import app.mediapilot.library.MediaImportPlanner
 import app.mediapilot.library.MediaImportPlanStatus
 import app.mediapilot.library.LibraryCatalogStore
+import app.mediapilot.library.NsfwClassification
 import app.mediapilot.library.LibraryCatalogItem
 import app.mediapilot.library.CatalogAvailability
 import app.mediapilot.tmdb.TmdbClient
@@ -164,22 +165,42 @@ class MediaPilotTorrentService : Service() {
                                         )
                                         lastLoggedStorageState = storageState
                                     }
-                                    if (storageStatus.isAvailable) {
-                                        currentEngine.snapshots().filter { it.finished }.forEach { snapshot ->
-                                            val completed = currentEngine.completedDownload(snapshot.id) ?: return@forEach
-                                            val queued = completedImportEnqueuer.enqueue(
-                                                completed.id, completed.name, completed.directory, treeUri
+                                    // Queue against the saved tree even while it is offline. Once the
+                                    // journal is durable, release the torrent handle so it cannot seed.
+                                    currentEngine.snapshots().filter { it.finished }.forEach { snapshot ->
+                                        val completed = currentEngine.completedDownload(snapshot.id) ?: return@forEach
+                                        val queued = runCatching {
+                                            completedImportEnqueuer.enqueue(
+                                                completed.id, completed.name, completed.directory, treeUri, completed.isNsfw
                                             )
-                                            if (queued >= 0) {
-                                                MediaPilotLogStore(this@MediaPilotTorrentService).record("INFO", "IMPORT", "Completed torrent payload queued for verified library import")
-                                                currentEngine.releaseCompletedDownload(completed.id)
-                                                updateNotificationText("Import queued · ${completed.name}")
-                                            }
+                                        }.getOrElse { failure ->
+                                            // A payload that cannot be journaled must not seed indefinitely.
+                                            currentEngine.pause(completed.id)
+                                            MediaPilotLogStore(this@MediaPilotTorrentService).record(
+                                                "ERROR", "IMPORT", "Completed payload could not be journaled; torrent paused: ${failure.javaClass.simpleName}"
+                                            )
+                                            return@forEach
+                                        }
+                                        if (queued >= 0) {
+                                            MediaPilotLogStore(this@MediaPilotTorrentService).record(
+                                                "INFO", "IMPORT", "Completed payload journaled; releasing torrent without seeding"
+                                            )
+                                            currentEngine.releaseCompletedDownload(completed.id)
+                                            updateNotificationText("Import queued · ${completed.name}")
                                         }
                                     }
-                                } else if (lastLoggedStorageState != "not_configured") {
-                                    MediaPilotLogStore(this@MediaPilotTorrentService).record("WARN", "STORAGE", "Library storage is not configured")
-                                    lastLoggedStorageState = "not_configured"
+                                } else {
+                                    // No destination has been selected yet. Pause finished torrents
+                                    // rather than leaving them active in a seeding state.
+                                    currentEngine.snapshots().filter { it.finished && !it.paused }.forEach { snapshot ->
+                                        currentEngine.pause(snapshot.id)
+                                    }
+                                    if (lastLoggedStorageState != "not_configured") {
+                                        MediaPilotLogStore(this@MediaPilotTorrentService).record(
+                                            "WARN", "STORAGE", "Library storage is not configured; completed torrents paused"
+                                        )
+                                        lastLoggedStorageState = "not_configured"
+                                    }
                                 }
                                 planQueuedImports()
                                 importRecovery.runOnce().also { summary ->
@@ -252,7 +273,7 @@ class MediaPilotTorrentService : Service() {
                 val plan = if (parsed.kind == app.mediapilot.library.ParsedMediaKind.UNKNOWN ||
                     parsedTitle == null
                 ) {
-                    MediaImportPlanner.plan(job.relativePath, parsed, emptyList())
+                    MediaImportPlanner.plan(job.relativePath, parsed, emptyList(), isNsfw = job.isNsfw)
                 } else {
                     // Keep valid media jobs pending until a key is configured. This
                     // allows a later Settings update to identify already-imported files.
@@ -262,7 +283,7 @@ class MediaPilotTorrentService : Service() {
                     } else {
                         TmdbMediaType.TV
                     }
-                    val results = client.search(apiKey, parsedTitle, mediaType)
+                    val results = client.search(apiKey, parsedTitle, mediaType, includeAdult = job.isNsfw)
                     val episodes = if (
                         mediaType == TmdbMediaType.TV &&
                         parsed.kind == app.mediapilot.library.ParsedMediaKind.EPISODE
@@ -277,7 +298,7 @@ class MediaPilotTorrentService : Service() {
                     } else {
                         emptyList()
                     }
-                    MediaImportPlanner.plan(job.relativePath, parsed, results, episodes)
+                    MediaImportPlanner.plan(job.relativePath, parsed, results, episodes, isNsfw = job.isNsfw)
                 }
 
                 if (plan.status == MediaImportPlanStatus.READY &&
@@ -340,7 +361,8 @@ class MediaPilotTorrentService : Service() {
                     relativePath = job.relativePath,
                     documentUri = destinationUri,
                     volumeId = job.destinationVolumeId,
-                    availability = CatalogAvailability.AVAILABLE
+                    availability = CatalogAvailability.AVAILABLE,
+                    nsfwClassification = if (job.isNsfw) NsfwClassification.NSFW else NsfwClassification.SAFE
                 ))
                 metadata.put("catalogued", true)
                 importJobStore.updateMetadataJson(job.id, metadata.toString())

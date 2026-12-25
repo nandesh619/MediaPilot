@@ -30,6 +30,7 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
                 attempt_count INTEGER NOT NULL DEFAULT 0,
                 last_error TEXT,
                 metadata_json TEXT,
+                is_nsfw INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL
             )
@@ -41,8 +42,9 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 1) {
             onCreate(db)
-        } else if (oldVersion < 2) {
-            db.execSQL("ALTER TABLE $TABLE ADD COLUMN metadata_json TEXT")
+        } else {
+            if (oldVersion < 2) db.execSQL("ALTER TABLE $TABLE ADD COLUMN metadata_json TEXT")
+            if (oldVersion < 3) db.execSQL("ALTER TABLE $TABLE ADD COLUMN is_nsfw INTEGER NOT NULL DEFAULT 0")
         }
     }
 
@@ -228,6 +230,7 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
         put("attempt_count", attemptCount)
         put("last_error", lastError)
         put("metadata_json", metadataJson)
+        put("is_nsfw", if (isNsfw) 1 else 0)
         put("created_at", createdAt)
         put("updated_at", updatedAt)
     }
@@ -250,6 +253,7 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
         attemptCount = getInt(getColumnIndexOrThrow("attempt_count")),
         lastError = getStringOrNull("last_error"),
         metadataJson = getStringOrNull("metadata_json"),
+        isNsfw = getInt(getColumnIndexOrThrow("is_nsfw")) != 0,
         createdAt = getLong(getColumnIndexOrThrow("created_at")),
         updatedAt = getLong(getColumnIndexOrThrow("updated_at"))
     )
@@ -261,7 +265,7 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
 
     companion object {
         private const val DATABASE_NAME = "mediapilot_import_jobs.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
         private const val TABLE = "import_jobs"
     }
 }

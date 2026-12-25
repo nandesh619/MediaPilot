@@ -58,13 +58,13 @@ class TmdbClient {
             }
         }
 
-    suspend fun search(apiKey: String, query: String, mediaType: TmdbMediaType): List<TmdbTitle> =
+    suspend fun search(apiKey: String, query: String, mediaType: TmdbMediaType, includeAdult: Boolean = false): List<TmdbTitle> =
         withContext(Dispatchers.IO) {
             require(apiKey.isNotBlank()) { "Add your TMDB API key in Settings first." }
             require(query.isNotBlank()) { "Enter a title to search." }
             val endpoint = if (mediaType == TmdbMediaType.MOVIE) "movie" else "tv"
             val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-            val url = URL("https://api.themoviedb.org/3/search/$endpoint?api_key=$apiKey&query=$encoded&include_adult=false")
+            val url = URL("https://api.themoviedb.org/3/search/$endpoint?api_key=${URLEncoder.encode(apiKey.trim(), "UTF-8")}&query=$encoded&include_adult=$includeAdult")
             val connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 12000

@@ -29,7 +29,8 @@ object MediaImportPlanner {
         originalRelativePath: String,
         parsed: ParsedMediaFile,
         tmdbResults: List<TmdbTitle>,
-        seasonEpisodes: List<TmdbEpisode> = emptyList()
+        seasonEpisodes: List<TmdbEpisode> = emptyList(),
+        isNsfw: Boolean = false
     ): MediaImportPlan {
         require(originalRelativePath.isNotBlank()) { "Original path is required." }
 
@@ -49,8 +50,9 @@ object MediaImportPlanner {
                     ?: return review(originalRelativePath, "TMDB did not provide a release year.")
                 MediaImportPlan(
                     status = MediaImportPlanStatus.READY,
-                    relativePath = MediaNamingStrategy.moviePath(
-                        MovieIdentity(selected.title, year), parsed.extension
+                    relativePath = libraryPath(
+                        MediaNamingStrategy.moviePath(MovieIdentity(selected.title, year), parsed.extension),
+                        isNsfw, "Movies"
                     ),
                     tmdbId = selected.tmdbId,
                     mediaType = "movie",
@@ -67,8 +69,9 @@ object MediaImportPlanner {
                     ?: return review(originalRelativePath, "Multi-episode releases need manual path review.")
                 MediaImportPlan(
                     status = MediaImportPlanStatus.READY,
-                    relativePath = MediaNamingStrategy.episodePath(
-                        SeriesIdentity(selected.title), episode, parsed.extension
+                    relativePath = libraryPath(
+                        MediaNamingStrategy.episodePath(SeriesIdentity(selected.title), episode, parsed.extension),
+                        isNsfw, "Shows"
                     ),
                     tmdbId = selected.tmdbId,
                     mediaType = "tv",
@@ -84,6 +87,9 @@ object MediaImportPlanner {
             ParsedMediaKind.UNKNOWN -> review(originalRelativePath, "Unsupported media file.")
         }
     }
+
+    private fun libraryPath(path: String, isNsfw: Boolean, standardRoot: String): String =
+        "${if (isNsfw) "NSFW" else standardRoot}/$path"
 
     private fun review(path: String, reason: String) = MediaImportPlan(
         status = MediaImportPlanStatus.NEEDS_REVIEW,

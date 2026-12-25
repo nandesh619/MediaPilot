@@ -20,7 +20,7 @@ class MediaImportPlannerTest {
             listOf(title(TmdbMediaType.MOVIE, "Dune", "2021"))
         )
         assertEquals(MediaImportPlanStatus.READY, plan.status)
-        assertEquals("Dune (2021)/Dune (2021).mkv", plan.relativePath)
+        assertEquals("Movies/Dune (2021)/Dune (2021).mkv", plan.relativePath)
         assertEquals(42, plan.tmdbId)
     }
 
@@ -32,7 +32,30 @@ class MediaImportPlannerTest {
             listOf(TmdbEpisode(7, 1, 2, "The Second", null, ""))
         )
         assertEquals(MediaImportPlanStatus.READY, plan.status)
-        assertEquals("Example Show/Season 01/Example Show - S01E02 - The Second.mkv", plan.relativePath)
+        assertEquals("Shows/Example Show/Season 01/Example Show - S01E02 - The Second.mkv", plan.relativePath)
+    }
+
+    @Test fun nsfwMovieUsesDedicatedNsfwRoot() {
+        val parsed = MediaFilenameParser.parse("Example.Adult.Title.2024.1080p.mkv")
+        val plan = MediaImportPlanner.plan(
+            "Example.Adult.Title.2024.1080p.mkv", parsed,
+            listOf(title(TmdbMediaType.MOVIE, "Example Adult Title", "2024")),
+            isNsfw = true
+        )
+        assertEquals(MediaImportPlanStatus.READY, plan.status)
+        assertEquals("NSFW/Example Adult Title (2024)/Example Adult Title (2024).mkv", plan.relativePath)
+    }
+
+    @Test fun nsfwEpisodeUsesDedicatedNsfwRoot() {
+        val parsed = MediaFilenameParser.parse("Example.Show.S01E02.1080p.mkv")
+        val plan = MediaImportPlanner.plan(
+            "Example.Show.S01E02.1080p.mkv", parsed,
+            listOf(title(TmdbMediaType.TV, "Example Show")),
+            listOf(TmdbEpisode(7, 1, 2, "The Second", null, "")),
+            isNsfw = true
+        )
+        assertEquals(MediaImportPlanStatus.READY, plan.status)
+        assertEquals("NSFW/Example Show/Season 01/Example Show - S01E02 - The Second.mkv", plan.relativePath)
     }
 
     @Test fun ambiguousIdentityRetainsOriginalPathForReview() {
