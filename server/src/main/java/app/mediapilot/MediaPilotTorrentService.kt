@@ -376,21 +376,30 @@ class MediaPilotTorrentService : Service() {
                     else SUBTITLE_NO_MATCH_RETRY_MS
                 if (lastAttempt > 0L && System.currentTimeMillis() - lastAttempt < retryDelay) return@forEach
 
-                val result = subtitleCoordinator.process(job, metadata)
-                if (result == app.mediapilot.library.SubtitleImportStatus.NOT_CONFIGURED) return@forEach
-                metadata.put("subtitle_status", when (result) {
-                    app.mediapilot.library.SubtitleImportStatus.SAVED -> "saved"
-                    app.mediapilot.library.SubtitleImportStatus.ALREADY_EXISTS -> "already_exists"
-                    app.mediapilot.library.SubtitleImportStatus.NO_MATCH -> "no_match"
-                    app.mediapilot.library.SubtitleImportStatus.FAILED -> "failed"
-                    app.mediapilot.library.SubtitleImportStatus.NOT_CONFIGURED -> "not_configured"
-                })
+                // Persist the attempt marker before launching network work. This keeps
+                // the 30-second torrent monitor loop free of subtitle HTTP latency and
+                // prevents duplicate jobs if the monitor runs again immediately.
                 metadata.put("subtitle_attempted_at", System.currentTimeMillis())
+                metadata.put("subtitle_status", "processing")
                 importJobStore.updateMetadataJson(job.id, metadata.toString())
-                MediaPilotLogStore(this).record(
-                    if (result == app.mediapilot.library.SubtitleImportStatus.FAILED) "WARN" else "INFO",
-                    "SUBTITLES", "OpenSubtitles processing: ${result.name.lowercase()}"
-                )
+                serviceScope.launch {
+                    val result = withTimeoutOrNull(SUBTITLE_PROCESS_TIMEOUT_MS) {
+                        subtitleCoordinator.process(job, metadata)
+                    } ?: app.mediapilot.library.SubtitleImportStatus.FAILED
+                    metadata.put("subtitle_status", when (result) {
+                        app.mediapilot.library.SubtitleImportStatus.SAVED -> "saved"
+                        app.mediapilot.library.SubtitleImportStatus.ALREADY_EXISTS -> "already_exists"
+                        app.mediapilot.library.SubtitleImportStatus.NO_MATCH -> "no_match"
+                        app.mediapilot.library.SubtitleImportStatus.FAILED -> "failed"
+                        app.mediapilot.library.SubtitleImportStatus.NOT_CONFIGURED -> "not_configured"
+                    })
+                    metadata.put("subtitle_attempted_at", System.currentTimeMillis())
+                    runCatching { importJobStore.updateMetadataJson(job.id, metadata.toString()) }
+                    MediaPilotLogStore(this@MediaPilotTorrentService).record(
+                        if (result == app.mediapilot.library.SubtitleImportStatus.FAILED) "WARN" else "INFO",
+                        "SUBTITLES", "OpenSubtitles processing: ${result.name.lowercase()}"
+                    )
+                }
             }
         } finally {
             catalog.close()
@@ -527,6 +536,7 @@ class MediaPilotTorrentService : Service() {
         private const val IMPORT_RECOVERY_INTERVAL_MS = 30_000L
         private const val SUBTITLE_FAILURE_RETRY_MS = 6 * 60 * 60 * 1000L
         private const val SUBTITLE_NO_MATCH_RETRY_MS = 24 * 60 * 60 * 1000L
+        private const val SUBTITLE_PROCESS_TIMEOUT_MS = 60_000L
         private const val HEALTHY_RESET_INTERVAL_MS = 30_000L
         private const val SERVICE_SHUTDOWN_TIMEOUT_MS = 10_000L
         private const val SERVICE_SHUTDOWN_WAIT_MS = 30_000L
