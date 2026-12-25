@@ -115,3 +115,35 @@ class MediaPilotMediaStreamRoutesTest {
         assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
         assertTrue(response.bodyAsText().contains("MEDIA_STORAGE_OFFLINE"))
     }
+
+    @Test fun openEndedAndSuffixRangesStreamExpectedBytes() = testApplication {
+        application { routing { mediaStreamRoutes(resolver()) } }
+
+        val openEnded = client.get("/api/v1/library/movie-1/stream") {
+            header(HttpHeaders.Range, "bytes=7-")
+        }
+        assertEquals(HttpStatusCode.PartialContent, openEnded.status)
+        assertEquals("bytes 7-9/10", openEnded.headers[HttpHeaders.ContentRange])
+        assertArrayEquals("789".toByteArray(), openEnded.bodyAsBytes())
+
+        val suffix = client.get("/api/v1/library/movie-1/stream") {
+            header(HttpHeaders.Range, "bytes=-3")
+        }
+        assertEquals(HttpStatusCode.PartialContent, suffix.status)
+        assertEquals("bytes 7-9/10", suffix.headers[HttpHeaders.ContentRange])
+        assertArrayEquals("789".toByteArray(), suffix.bodyAsBytes())
+    }
+
+    @Test fun malformedAndMultipleRangesAreRejected() = testApplication {
+        application { routing { mediaStreamRoutes(resolver()) } }
+
+        val malformed = client.get("/api/v1/library/movie-1/stream") {
+            header(HttpHeaders.Range, "bytes=not-a-range")
+        }
+        assertEquals(HttpStatusCode(416, "Range Not Satisfiable"), malformed.status)
+
+        val multiple = client.get("/api/v1/library/movie-1/stream") {
+            header(HttpHeaders.Range, "bytes=0-1,4-5")
+        }
+        assertEquals(HttpStatusCode(416, "Range Not Satisfiable"), multiple.status)
+    }
