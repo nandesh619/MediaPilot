@@ -16,7 +16,8 @@ class CompletedTorrentImportEnqueuer(
         torrentId: String,
         torrentName: String,
         sourceDirectory: File,
-        destinationTreeUri: Uri
+        destinationTreeUri: Uri,
+        isNsfw: Boolean = false
     ): Int {
         require(torrentId.isNotBlank()) { "Torrent ID is required." }
         require(sourceDirectory.isDirectory && sourceDirectory.canRead()) {
@@ -43,7 +44,8 @@ class CompletedTorrentImportEnqueuer(
                 destinationTreeUri = destinationTreeUri.toString(),
                 relativePath = relativePath,
                 sourceSizeBytes = file.length(),
-                sourceModifiedAt = file.lastModified()
+                sourceModifiedAt = file.lastModified(),
+                isNsfw = isNsfw
             )
             if (store.enqueueIfAbsent(job)) queued++
         }
