@@ -166,6 +166,7 @@ private fun MediaPilotApp(
     onSaveApiKey: (String) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     var torrentEngine by remember { mutableStateOf(MediaPilotTorrentService.engine) }
     LaunchedEffect(Unit) {
         repeat(100) {
@@ -349,8 +350,7 @@ private fun MediaPilotApp(
                     persistedLogs = logStore.read(300)
                 },
                 onExport = {
-                    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                    clipboard.setText(AnnotatedString(logStore.exportText()))
+                    clipboardManager.setText(AnnotatedString(logStore.exportText()))
                 },
                 modifier = Modifier.padding(innerPadding)
             )
