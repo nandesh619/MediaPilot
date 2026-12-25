@@ -3,8 +3,21 @@ package app.mediapilot.server
 import android.content.Context
 import org.json.JSONObject
 import java.security.MessageDigest
+import java.math.BigDecimal
 
 enum class MediaPilotPlaybackStatus { PLAYING, PAUSED, STOPPED }
+
+/** Parses a JSON number only when it is an exact signed 64-bit integer. */
+internal fun parseIntegralPlaybackMillis(value: Any?): Long? {
+    if (value !is Number) return null
+    return try {
+        BigDecimal(value.toString()).longValueExact()
+    } catch (_: ArithmeticException) {
+        null
+    } catch (_: NumberFormatException) {
+        null
+    }
+}
 
 data class MediaPilotPlaybackState(
     val mediaId: String,
