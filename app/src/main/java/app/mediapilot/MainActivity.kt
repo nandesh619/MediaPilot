@@ -101,6 +101,7 @@ private val MediaPilotTypography = Typography().run {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        MediaPilotLogStore(this).record("INFO", "APP", "Main activity created")
         val prefs = getSharedPreferences("mediapilot", MODE_PRIVATE)
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -135,17 +136,22 @@ class MainActivity : ComponentActivity() {
                             prefs.edit().putBoolean(MediaPilotTorrentService.KEEP_IDLE_SERVICE_PREF, enabled).apply()
                         },
                         onStartWeb = {
+                            MediaPilotLogStore(this).record("INFO", "WEB_SERVER", "Web server start requested from Android settings")
                             if (android.os.Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 8787)
                             }
                             ContextCompat.startForegroundService(this, Intent(this, MediaPilotWebService::class.java))
                         },
                         onStopWeb = {
+                            MediaPilotLogStore(this).record("INFO", "WEB_SERVER", "Web server stop requested from Android settings")
                             startService(Intent(this, MediaPilotWebService::class.java).apply {
                                 action = MediaPilotWebService.ACTION_STOP
                             })
                         },
-                        onSaveApiKey = { key -> prefs.edit().putString("tmdb_api_key", key.trim()).apply() }
+                        onSaveApiKey = { key ->
+                            prefs.edit().putString("tmdb_api_key", key.trim()).apply()
+                            MediaPilotLogStore(this).record("INFO", "SETTINGS", "TMDB API key updated")
+                        }
                     )
                 }
             }
@@ -200,6 +206,7 @@ private fun MediaPilotApp(
             val newest = diagnostics.firstOrNull().orEmpty()
             if (newest.isNotBlank() && newest != lastPersistedDiagnostic) {
                 lastPersistedDiagnostic = newest
+                if (MediaPilotTorrentService.engine == null) logStore.record("WARN", "TORRENT_ENGINE", newest)
             }
             persistedLogs = logStore.read(300)
             delay(2000)
@@ -272,6 +279,7 @@ private fun MediaPilotApp(
                                 val magnet = release.magnetUri
                                     ?: error("This release only has a .torrent link; torrent-file import is not supported yet.")
                                 engine.addMagnet(magnet, downloadRoot)
+                                logStore.record("INFO", "DOWNLOAD", "Manual release added to torrent queue")
                                 MonitorRecordStore.markManualGrab(
                                     context,
                                     selectedTitle!!.title,
@@ -281,6 +289,7 @@ private fun MediaPilotApp(
                                 )
                                 selectedTab = 1
                             } catch (failure: Exception) {
+                                logStore.record("ERROR", "DOWNLOAD", "Manual release download failed: ${failure.javaClass.simpleName}")
                                 android.widget.Toast.makeText(
                                     context,
                                     failure.message ?: "Could not add download",
@@ -322,7 +331,9 @@ private fun MediaPilotApp(
                                     query,
                                     if (mediaType == MediaType.MOVIE) TmdbMediaType.MOVIE else TmdbMediaType.TV
                                 )
+                                logStore.record("INFO", "PROVIDER", "Catalogue search completed · ${results.size} results · ${mediaType.name.lowercase()}")
                             } catch (exception: Exception) {
+                                logStore.record("ERROR", "PROVIDER", "Catalogue search failed: ${exception.javaClass.simpleName}")
                                 error = exception.message ?: "TMDB search failed. Check your connection and API key."
                                 results = emptyList()
                             } finally {
