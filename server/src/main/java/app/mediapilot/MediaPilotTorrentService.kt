@@ -8,6 +8,7 @@ import android.content.Intent
 import android.app.PendingIntent
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.net.Uri
 import androidx.core.app.NotificationCompat
 import app.mediapilot.logging.MediaPilotLogStore
@@ -49,6 +50,7 @@ class MediaPilotTorrentService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var foregroundActive = false
     private lateinit var importJobStore: ImportJobStore
+    private var downloadWakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -128,7 +130,8 @@ class MediaPilotTorrentService : Service() {
                         }
                         val activeDownloads = torrents.count { !it.paused && !it.finished }
                         val keepIdle = getSharedPreferences("mediapilot", MODE_PRIVATE)
-                            .getBoolean(KEEP_IDLE_SERVICE_PREF, false)
+                            .getBoolean(KEEP_IDLE_SERVICE_PREF, true)
+                        updateDownloadWakeLock(activeDownloads > 0)
                         if (activeDownloads > 0 || keepIdle) {
                             if (!foregroundActive) {
                                 startForeground(NOTIFICATION_ID, buildNotification())
@@ -374,7 +377,20 @@ class MediaPilotTorrentService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
+    private fun updateDownloadWakeLock(needed: Boolean) {
+        val lock = downloadWakeLock ?: run {
+            val power = getSystemService(POWER_SERVICE) as PowerManager
+            power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MediaPilot:Downloads")
+                .also { downloadWakeLock = it }
+        }
+        if (needed && !lock.isHeld) lock.acquire(WAKE_LOCK_RENEWAL_MS)
+        else if (needed && lock.isHeld) lock.acquire(WAKE_LOCK_RENEWAL_MS)
+        else if (!needed && lock.isHeld) lock.release()
+    }
+
     override fun onDestroy() {
+        runCatching { downloadWakeLock?.takeIf { it.isHeld }?.release() }
+        downloadWakeLock = null
         MediaPilotLogStore(this).record("INFO", "TORRENT_SERVICE", "Torrent service stopping")
         val scopeJob = serviceScope.coroutineContext[kotlinx.coroutines.Job]
         // Stop new monitor/save calls before taking the engine mutex for shutdown.
@@ -501,6 +517,7 @@ class MediaPilotTorrentService : Service() {
         private const val RESUME_SAVE_INTERVAL_MS = 60_000L
         private const val IMPORT_RECOVERY_INTERVAL_MS = 30_000L
         private const val HEALTHY_RESET_INTERVAL_MS = 30_000L
+        private const val WAKE_LOCK_RENEWAL_MS = 10 * 60 * 1000L
         private const val SERVICE_SHUTDOWN_TIMEOUT_MS = 10_000L
         private const val SERVICE_SHUTDOWN_WAIT_MS = 30_000L
         const val KEEP_IDLE_SERVICE_PREF = "keep_torrent_service_idle"
