@@ -99,7 +99,15 @@ The current integration batch carries the playback payload validation from PR #7
 - The app supplies the account-session, catalogue classification and SAF document resolver. The route module owns HTTP status/header/range semantics and bounded streaming.
 - Route tests use Ktor's in-memory test host for full GET, partial GET, unsatisfiable ranges, HEAD, unauthorized requests and missing catalogue items.
 - MediaByteRangeParser is moved into :server; the app's existing parser regression tests continue to exercise it through the module dependency.
-- The remaining API route groups still live in MediaPilotWebService. This is an incremental extraction, not a completed full route-module migration. Issue #15 must remain open until all route groups and service orchestration have moved behind server interfaces and existing behavior is covered by HTTP tests.
+- All Ktor route definitions and Android server orchestration now live in the :server Android library: MediaPilotWebService, MediaPilotTorrentService, MonitoringWorker, RssMonitorWorker and MonitorRecordStore were moved out of :app. The module depends on the domain/provider/torrent/library modules and has no Activity/UI dependency. MediaStreamResolver remains the boundary for SAF/account-specific streaming lookup. Issue #15 is source-extracted; keep it open until exact-head CI and the remaining route regression coverage pass.
 - HTTP range streaming source support is implemented for catalogue-backed SAF content:// documents. Real device validation is still required for providers that do not expose seekable file descriptors, drive disconnect during reads, large-file seeking and Kodi client behavior.
-- Issue #16 must remain open until the full route/auth/SAF matrix and physical Kodi seek checks pass.
+- Issue #16 remains open until the real account database/ownership/Restricted-user checks are exercised through HTTP, the full Range matrix is covered at route level, and physical Kodi seek plus SAF disconnect/reconnect checks pass.
 - Issue #17 documentation is updated in this batch, but the issue should remain open until the full API/module extraction status is reviewed against the resulting source.
+
+
+### Follow-up after module extraction
+
+- The complete Android server runtime and service classes are now physically under server/src/main; app/src/main no longer contains Ktor routes, server services, or monitor workers.
+- The :server manifest declares both foreground services. The app manifest retains only the launcher Activity and application metadata.
+- The service-to-Activity notification action uses an explicit component name so the server library does not depend on the app module.
+- Remaining acceptance work is test and device validation, not another source-level package move.
