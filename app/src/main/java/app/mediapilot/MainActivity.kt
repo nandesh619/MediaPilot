@@ -72,6 +72,7 @@ import app.mediapilot.tmdb.TmdbClient
 import app.mediapilot.tmdb.TmdbMediaType
 import app.mediapilot.tmdb.TmdbTitle
 import app.mediapilot.torrent.MediaPilotTorrentEngine
+import app.mediapilot.logging.MediaPilotLogStore
 import kotlinx.coroutines.launch
 
 private enum class MediaType { MOVIE, TV }
@@ -188,9 +189,19 @@ private fun MediaPilotApp(
     var selectedTitle by remember { mutableStateOf<TmdbTitle?>(null) }
     var providerLogs by remember { mutableStateOf(emptyList<String>()) }
     var torrentDiagnostics by remember { mutableStateOf(emptyList<String>()) }
+    val logStore = remember(context) { MediaPilotLogStore(context) }
+    var persistedLogs by remember { mutableStateOf(logStore.read(300)) }
+    var lastPersistedDiagnostic by remember { mutableStateOf(torrentEngine?.diagnostics()?.firstOrNull().orEmpty()) }
     LaunchedEffect(torrentEngine) {
         while (true) {
-            torrentDiagnostics = torrentEngine?.diagnostics().orEmpty()
+            val diagnostics = torrentEngine?.diagnostics().orEmpty()
+            torrentDiagnostics = diagnostics
+            val newest = diagnostics.firstOrNull().orEmpty()
+            if (newest.isNotBlank() && newest != lastPersistedDiagnostic) {
+                logStore.record("WARN", "TORRENT", newest)
+                lastPersistedDiagnostic = newest
+            }
+            persistedLogs = logStore.read(300)
             delay(2000)
         }
     }
@@ -229,7 +240,11 @@ private fun MediaPilotApp(
                 ProviderSearchScreen(
                     title = selectedTitle!!,
                     onBack = { selectedTitle = null },
-                    onProviderStatusesChange = { providerLogs = it },
+                    onProviderStatusesChange = { statuses ->
+                        providerLogs = statuses
+                        statuses.forEach { logStore.record("INFO", "PROVIDER", it) }
+                        persistedLogs = logStore.read(300)
+                    },
                     onDownload = { release ->
                         scope.launch {
                             try {
@@ -326,8 +341,17 @@ private fun MediaPilotApp(
                     Text("Starting download service…")
                 }
             3 -> LogsScreen(
-                providerLogs = providerLogs,
-                torrentDiagnostics = torrentDiagnostics,
+                entries = persistedLogs,
+                onRefresh = { persistedLogs = logStore.read(300) },
+                onClear = {
+                    logStore.clear()
+                    logStore.record("WARN", "AUDIT", "Local log history cleared")
+                    persistedLogs = logStore.read(300)
+                },
+                onExport = {
+                    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                    clipboard.setText(AnnotatedString(logStore.exportText()))
+                },
                 modifier = Modifier.padding(innerPadding)
             )
             4 -> SettingsScreen(
@@ -823,25 +847,48 @@ private fun EmptyStateScreen(title: String, message: String, modifier: Modifier 
 }
 
 @Composable
-private fun LogsScreen(providerLogs: List<String>, torrentDiagnostics: List<String>, modifier: Modifier = Modifier) {
+private fun LogsScreen(
+    entries: List<MediaPilotLogStore.Entry>,
+    onRefresh: () -> Unit,
+    onClear: () -> Unit,
+    onExport: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Logs", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Logs", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            TextButton(onClick = onRefresh) { Text("Refresh") }
+            TextButton(onClick = onExport, enabled = entries.isNotEmpty()) { Text("Copy") }
+            TextButton(onClick = onClear, enabled = entries.isNotEmpty()) { Text("Clear") }
+        }
         Text(
-            "Provider health and search diagnostics from the most recent release search.",
+            "Persistent event history · timestamps shown in India Standard Time (IST). Stored locally on this device.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Text("Torrent diagnostics", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        val allLogs = torrentDiagnostics.map { "TORRENT · " + it } + providerLogs.map { "PROVIDER · " + it }
-        if (allLogs.isEmpty()) {
-            Text("No diagnostics yet. Tracker and torrent errors will appear here when reported.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("${entries.size} recent events", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (entries.isEmpty()) {
+            Text("No events recorded yet. Server lifecycle, provider and torrent diagnostics will appear here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            allLogs.take(150).forEach { line ->
+            entries.forEach { entry ->
                 Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Text(line, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(entry.level, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                                color = when (entry.level) {
+                                    "ERROR" -> MaterialTheme.colorScheme.error
+                                    "WARN" -> Color(0xFFFFC36B)
+                                    else -> MaterialTheme.colorScheme.secondary
+                                })
+                            Text(" · ${entry.source}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.weight(1f))
+                            Text(entry.displayTime(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(entry.message, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }
