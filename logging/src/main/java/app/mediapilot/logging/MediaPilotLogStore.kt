@@ -31,6 +31,22 @@ class MediaPilotLogStore(context: Context) {
             .format(Date(timestamp)) + " IST"
     }
 
+    fun recordIfChanged(level: String, source: String, message: String, windowMs: Long = 2500L): Boolean {
+        val key = source + "\u0000" + message
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            val previous = recentEvents[key]
+            if (previous != null && now - previous < windowMs.coerceAtLeast(0L)) return false
+            recentEvents[key] = now
+            if (recentEvents.size > 256) {
+                val oldest = recentEvents.minByOrNull { it.value }?.key
+                if (oldest != null) recentEvents.remove(oldest)
+            }
+        }
+        record(level, source, message)
+        return true
+    }
+
     fun record(level: String, source: String, message: String) {
         val safeLevel = level.uppercase(Locale.US).take(12)
         val safeSource = source.take(48)
@@ -84,5 +100,6 @@ class MediaPilotLogStore(context: Context) {
     companion object {
         private const val MAX_BYTES = 2L * 1024L * 1024L
         private val lock = Any()
+        private val recentEvents = mutableMapOf<String, Long>()
     }
 }
