@@ -55,6 +55,17 @@ data class TorrentSnapshot(
     val error: String? = null
 )
 
+internal fun restoreFailureKey(entryId: String, canonicalId: String?): String =
+    canonicalId?.takeIf { it.isNotBlank() }?.lowercase() ?: entryId.lowercase()
+
+internal fun resumeSnapshotMatchesTorrent(
+    resumeInfoValid: Boolean,
+    resumeInfoHash: String?,
+    canonicalTorrentId: String
+): Boolean = resumeInfoValid &&
+    !resumeInfoHash.isNullOrBlank() &&
+    resumeInfoHash.equals(canonicalTorrentId, ignoreCase = true)
+
 class MediaPilotTorrentEngine(
     private val session: SessionManager = SessionManager(),
     private val queueStore: TorrentQueueStore,
@@ -195,13 +206,28 @@ class MediaPilotTorrentEngine(
                             }
                             val resumeFile = resumeStore.fileFor(canonicalId)
                             val resumeBytes = resumeStore.load(canonicalId)
-                            val resumeParams = resumeBytes?.let {
-                                runCatching { AddTorrentParams.readResumeData(it) }.getOrNull()
+                            val resumeParams = resumeBytes?.let { bytes ->
+                                runCatching { AddTorrentParams.readResumeData(bytes) }
+                                    .onFailure { failure ->
+                                        recordDiagnostic(
+                                            "Invalid resume snapshot · $canonicalId · " +
+                                                (failure.message ?: failure.javaClass.simpleName)
+                                        )
+                                        runCatching { resumeStore.delete(canonicalId) }
+                                    }.getOrNull()
                             }
                             val resumeInfo = resumeParams?.torrentInfo()
-                            if (resumeInfo != null && resumeInfo.isValid && resumeFile.isFile) {
+                            val resumeHash = resumeParams?.let { params ->
+                                runCatching { params.getInfoHashes().getBest().toHex() }.getOrNull()
+                            }
+                            val resumeMatchesTorrent = resumeSnapshotMatchesTorrent(
+                                resumeInfoValid = resumeInfo?.isValid == true,
+                                resumeInfoHash = resumeHash,
+                                canonicalTorrentId = canonicalId
+                            )
+                            if (resumeMatchesTorrent && resumeFile.isFile) {
                                 session.download(
-                                    resumeInfo,
+                                    resumeInfo!!,
                                     directory,
                                     resumeFile,
                                     null,
@@ -209,6 +235,10 @@ class MediaPilotTorrentEngine(
                                     TorrentFlags.AUTO_MANAGED
                                 )
                             } else {
+                                if (resumeBytes != null && !resumeMatchesTorrent) {
+                                    recordDiagnostic("Resume snapshot identity mismatch · $canonicalId")
+                                    runCatching { resumeStore.delete(canonicalId) }
+                                }
                                 session.download(entry.magnetUri, directory, TorrentFlags.AUTO_MANAGED)
                             }
                         }
@@ -222,7 +252,9 @@ class MediaPilotTorrentEngine(
                         }
                         restoreFailures.remove(canonicalId)
                     } catch (failure: Exception) {
-                        restoreFailures[entry.id] = failure.message ?: failure.javaClass.simpleName
+                        val failureId = runCatching { canonicalTorrentId(entry.magnetUri) }.getOrNull()
+                        restoreFailures[restoreFailureKey(entry.id, failureId)] =
+                            failure.message ?: failure.javaClass.simpleName
                         recordDiagnostic("Queue restore failed · ${entry.id} · " +
                             (failure.message ?: failure.javaClass.simpleName))
                     }
