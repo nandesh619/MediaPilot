@@ -102,6 +102,7 @@ class MediaPilotTorrentService : Service() {
                     updateNotificationText("Import recovery: ${summary.needsReview} need review, ${summary.failed} retrying")
                 }
             } catch (failure: Exception) {
+                MediaPilotLogStore(this@MediaPilotTorrentService).record("ERROR", "IMPORT", "Initial import recovery failed: ${failure.javaClass.simpleName}")
                 updateNotificationText("Import recovery needs attention: " +
                     (failure.message ?: failure.javaClass.simpleName))
             }
@@ -109,6 +110,7 @@ class MediaPilotTorrentService : Service() {
             val recoveryPolicy = TorrentServiceRecoveryPolicy()
             var lastResumeSaveAt = 0L
             var lastImportRecoveryAt = System.currentTimeMillis()
+            var lastLoggedStorageState = ""
             var healthySince = 0L
             var lastLoggedEngineDiagnostic = ""
             while (currentCoroutineContext().isActive) {
@@ -153,13 +155,23 @@ class MediaPilotTorrentService : Service() {
                                     .getString("library_tree_uri", null)
                                 if (!selectedTree.isNullOrBlank()) {
                                     val treeUri = Uri.parse(selectedTree)
-                                    if (SafStorageAccess.inspectTree(this@MediaPilotTorrentService, treeUri).isAvailable) {
+                                    val storageStatus = SafStorageAccess.inspectTree(this@MediaPilotTorrentService, treeUri)
+                                    val storageState = storageStatus.state.name.lowercase()
+                                    if (storageState != lastLoggedStorageState) {
+                                        MediaPilotLogStore(this@MediaPilotTorrentService).record(
+                                            if (storageStatus.isAvailable) "INFO" else "WARN",
+                                            "STORAGE", "Selected library storage state changed: $storageState"
+                                        )
+                                        lastLoggedStorageState = storageState
+                                    }
+                                    if (storageStatus.isAvailable) {
                                         currentEngine.snapshots().filter { it.finished }.forEach { snapshot ->
                                             val completed = currentEngine.completedDownload(snapshot.id) ?: return@forEach
                                             val queued = completedImportEnqueuer.enqueue(
                                                 completed.id, completed.name, completed.directory, treeUri
                                             )
                                             if (queued >= 0) {
+                                                MediaPilotLogStore(this@MediaPilotTorrentService).record("INFO", "IMPORT", "Completed torrent payload queued for verified library import")
                                                 currentEngine.releaseCompletedDownload(completed.id)
                                                 updateNotificationText("Import queued · ${completed.name}")
                                             }
@@ -173,7 +185,7 @@ class MediaPilotTorrentService : Service() {
                                 registerCompletedImports()
                             }.onFailure { recoveryFailure ->
                                 MediaPilotLogStore(this@MediaPilotTorrentService).record("ERROR", "IMPORT", "Periodic import recovery failed: ${recoveryFailure.javaClass.simpleName}")
-                        updateNotificationText("Import recovery needs attention: " +
+                                updateNotificationText("Import recovery needs attention: " +
                                     (recoveryFailure.message ?: recoveryFailure.javaClass.simpleName))
                             }
                             lastImportRecoveryAt = now
