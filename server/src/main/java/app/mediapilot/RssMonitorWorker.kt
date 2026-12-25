@@ -90,12 +90,14 @@ class RssMonitorWorker(context: Context, params: WorkerParameters) : CoroutineWo
                             } else {
                                 val addedId = readyEngine.addMagnet(
                                     best.result.magnetUri!!,
-                                    File(applicationContext.filesDir, "downloads")
+                                    File(applicationContext.filesDir, "downloads"),
+                                    isNsfw = record.optString("category").equals("nsfw", ignoreCase = true)
                                 )
                                 val ownerId = record.optString("owner_user_id")
-                                if (ownerId.isNotBlank()) {
-                                    ownership.assignLocked(addedId, OwnedResourceType.DOWNLOAD, ownerId)
-                                }
+                                ownership.assignLocked(
+                                    addedId, OwnedResourceType.DOWNLOAD,
+                                    ownerId.ifBlank { "legacy-owner" }
+                                )
                                 MonitorRecordStore.finishGrab(
                                     applicationContext, id, true, "RSS download queued: " + best.result.releaseTitle
                                 )
