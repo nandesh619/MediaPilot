@@ -13,6 +13,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import app.mediapilot.library.LibraryCatalogStore
 import org.json.JSONArray
 
 private data class LibraryTitle(val id: String, val title: String, val year: String, val poster: String)
@@ -24,6 +27,20 @@ fun LibraryScreen(engine: app.mediapilot.torrent.MediaPilotTorrentEngine, modifi
 
     LaunchedEffect(engine) {
         while (true) {
+            val catalogued = withContext(Dispatchers.IO) {
+                runCatching {
+                    LibraryCatalogStore(context).use { catalog ->
+                        catalog.list().map { item ->
+                            LibraryTitle(
+                                item.id,
+                                item.title,
+                                item.year?.toString().orEmpty(),
+                                ""
+                            )
+                        }
+                    }
+                }.getOrDefault(emptyList())
+            }
             val saved = runCatching {
                 val prefs = context.getSharedPreferences("mediapilot_library", android.content.Context.MODE_PRIVATE)
                 val rows = JSONArray(prefs.getString("titles", "[]"))
@@ -42,7 +59,7 @@ fun LibraryScreen(engine: app.mediapilot.torrent.MediaPilotTorrentEngine, modifi
                     LibraryTitle(item.optString("id", name), name, item.optInt("year").takeIf { it > 0 }?.toString().orEmpty(), item.optString("poster"))
                 }
             }.getOrDefault(emptyList())
-            titles = (saved + monitored).distinctBy { it.id }.sortedBy { it.title.lowercase() }
+            titles = (catalogued + saved + monitored).distinctBy { it.id }.sortedBy { it.title.lowercase() }
             delay(2500)
         }
     }

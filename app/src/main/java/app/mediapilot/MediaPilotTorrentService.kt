@@ -8,9 +8,23 @@ import android.content.Intent
 import android.app.PendingIntent
 import android.os.Build
 import android.os.IBinder
+import android.net.Uri
 import androidx.core.app.NotificationCompat
 import app.mediapilot.library.ImportJobStore
+import app.mediapilot.library.CompletedTorrentImportEnqueuer
+import app.mediapilot.library.CompletedImportJobStore
+import app.mediapilot.library.SafStorageAccess
 import app.mediapilot.library.ImportRecoveryCoordinator
+import app.mediapilot.library.MediaFilenameParser
+import app.mediapilot.library.MediaImportPlanner
+import app.mediapilot.library.MediaImportPlanStatus
+import app.mediapilot.library.LibraryCatalogStore
+import app.mediapilot.library.LibraryCatalogItem
+import app.mediapilot.library.CatalogAvailability
+import app.mediapilot.tmdb.TmdbClient
+import app.mediapilot.tmdb.TmdbMediaType
+import org.json.JSONArray
+import org.json.JSONObject
 import app.mediapilot.torrent.MediaPilotTorrentEngine
 import app.mediapilot.torrent.TorrentQueueStore
 import kotlinx.coroutines.CancellationException
@@ -40,6 +54,9 @@ class MediaPilotTorrentService : Service() {
         foregroundActive = true
         importJobStore = ImportJobStore(this)
         val importRecovery = ImportRecoveryCoordinator(this, importJobStore)
+        val completedImportEnqueuer = CompletedTorrentImportEnqueuer(
+            CompletedImportJobStore { job -> importJobStore.enqueueIfAbsent(job) }
+        )
         val currentEngine = MediaPilotTorrentEngine(
             queueStore = TorrentQueueStore(java.io.File(filesDir, "torrent-queue.properties")),
             resumeStore = app.mediapilot.torrent.TorrentResumeStore(java.io.File(filesDir, "torrent-resume"))
@@ -51,7 +68,11 @@ class MediaPilotTorrentService : Service() {
             // transient start/monitoring failures without reopening the SQLite store.
             try {
                 importJobStore.recoverInterruptedJobs()
+                // Identify queued media before recovery moves files. Also revisit
+                // completed jobs so a missing/late TMDB key never loses catalogue metadata.
+                planQueuedImports()
                 val summary = importRecovery.runOnce()
+                registerCompletedImports()
                 if (summary.needsReview > 0 || summary.failed > 0) {
                     updateNotificationText("Import recovery: ${summary.needsReview} need review, ${summary.failed} retrying")
                 }
@@ -92,11 +113,34 @@ class MediaPilotTorrentService : Service() {
                             lastResumeSaveAt = now
                         }
                         if (now - lastImportRecoveryAt >= IMPORT_RECOVERY_INTERVAL_MS) {
-                            runCatching { importRecovery.runOnce() }
-                                .onFailure { recoveryFailure ->
-                                    updateNotificationText("Import recovery needs attention: " +
-                                        (recoveryFailure.message ?: recoveryFailure.javaClass.simpleName))
+                            // Do not release a completed torrent until every payload file
+                            // has a durable import journal entry. If storage is not selected
+                            // or is offline, keep the completed torrent and its data intact.
+                            runCatching {
+                                val selectedTree = getSharedPreferences("mediapilot_library", MODE_PRIVATE)
+                                    .getString("library_tree_uri", null)
+                                if (!selectedTree.isNullOrBlank()) {
+                                    val treeUri = Uri.parse(selectedTree)
+                                    if (SafStorageAccess.inspectTree(this@MediaPilotTorrentService, treeUri).isAvailable) {
+                                        currentEngine.snapshots().filter { it.finished }.forEach { snapshot ->
+                                            val completed = currentEngine.completedDownload(snapshot.id) ?: return@forEach
+                                            val queued = completedImportEnqueuer.enqueue(
+                                                completed.id, completed.name, completed.directory, treeUri
+                                            )
+                                            if (queued >= 0) {
+                                                currentEngine.releaseCompletedDownload(completed.id)
+                                                updateNotificationText("Import queued · ${completed.name}")
+                                            }
+                                        }
+                                    }
                                 }
+                                planQueuedImports()
+                                importRecovery.runOnce()
+                                registerCompletedImports()
+                            }.onFailure { recoveryFailure ->
+                                updateNotificationText("Import recovery needs attention: " +
+                                    (recoveryFailure.message ?: recoveryFailure.javaClass.simpleName))
+                            }
                             lastImportRecoveryAt = now
                         }
                         delay(MONITOR_INTERVAL_MS)
@@ -123,6 +167,118 @@ class MediaPilotTorrentService : Service() {
                     retryDelayMs = (retryDelayMs * 2).coerceAtMost(MAX_RETRY_DELAY_MS)
                 }
             }
+        }
+    }
+
+
+    private suspend fun planQueuedImports() {
+        val pendingJobs = importJobStore.listJobsNeedingMetadata()
+        if (pendingJobs.isEmpty()) return
+        val apiKey = getSharedPreferences("mediapilot", MODE_PRIVATE)
+            .getString("tmdb_api_key", "").orEmpty().trim()
+        val client = TmdbClient()
+
+        pendingJobs.forEach { job ->
+            val fileName = job.sourcePath.substringAfterLast('/').substringAfterLast('\\')
+            val parsed = MediaFilenameParser.parse(fileName)
+            try {
+                val parsedTitle = parsed.title?.takeIf { it.isNotBlank() }
+                val plan = if (parsed.kind == app.mediapilot.library.ParsedMediaKind.UNKNOWN ||
+                    parsedTitle == null
+                ) {
+                    MediaImportPlanner.plan(job.relativePath, parsed, emptyList())
+                } else {
+                    // Keep valid media jobs pending until a key is configured. This
+                    // allows a later Settings update to identify already-imported files.
+                    if (apiKey.isBlank()) return@forEach
+                    val mediaType = if (parsed.kind == app.mediapilot.library.ParsedMediaKind.MOVIE) {
+                        TmdbMediaType.MOVIE
+                    } else {
+                        TmdbMediaType.TV
+                    }
+                    val results = client.search(apiKey, parsedTitle, mediaType)
+                    val episodes = if (
+                        mediaType == TmdbMediaType.TV &&
+                        parsed.kind == app.mediapilot.library.ParsedMediaKind.EPISODE
+                    ) {
+                        val series = app.mediapilot.library.MediaIdentityResolver.resolve(parsed, results).selected
+                        val seasonNumber = parsed.season
+                        if (series != null && seasonNumber != null) {
+                            client.getSeasonEpisodes(apiKey, series.tmdbId, seasonNumber)
+                        } else {
+                            emptyList()
+                        }
+                    } else {
+                        emptyList()
+                    }
+                    MediaImportPlanner.plan(job.relativePath, parsed, results, episodes)
+                }
+
+                if (plan.status == MediaImportPlanStatus.READY &&
+                    job.state in setOf(
+                        app.mediapilot.library.ImportJobState.QUEUED,
+                        app.mediapilot.library.ImportJobState.RETRY_PENDING,
+                        app.mediapilot.library.ImportJobState.NEEDS_STORAGE
+                    )
+                ) {
+                    importJobStore.updateQueuedRelativePath(job.id, plan.relativePath)
+                }
+                val metadata = JSONObject().apply {
+                    put("status", plan.status.name)
+                    put("relative_path", plan.relativePath)
+                    put("tmdb_id", plan.tmdbId ?: JSONObject.NULL)
+                    put("media_type", plan.mediaType ?: JSONObject.NULL)
+                    put("title", plan.displayTitle ?: parsedTitle.orEmpty())
+                    put("year", plan.year ?: JSONObject.NULL)
+                    put("season", plan.season ?: JSONObject.NULL)
+                    put("episodes", JSONArray(plan.episodes))
+                    put("review_reason", plan.reviewReason ?: JSONObject.NULL)
+                    put("catalogued", false)
+                }
+                importJobStore.updateMetadataJson(job.id, metadata.toString())
+            } catch (failure: Exception) {
+                updateNotificationText("Media identification will retry: " +
+                    (failure.message ?: failure.javaClass.simpleName))
+            }
+        }
+    }
+
+    private fun registerCompletedImports() {
+        val catalog = LibraryCatalogStore(this)
+        try {
+            importJobStore.listCompletedJobs().forEach { job ->
+                val metadata = runCatching { JSONObject(job.metadataJson ?: return@forEach) }
+                    .getOrNull() ?: return@forEach
+                if (metadata.optBoolean("catalogued") ||
+                    metadata.optString("status") != MediaImportPlanStatus.READY.name
+                ) return@forEach
+                val tmdbId = metadata.optInt("tmdb_id", -1).takeIf { it > 0 } ?: return@forEach
+                val mediaType = metadata.optString("media_type")
+                    .takeIf { it == "movie" || it == "tv" } ?: return@forEach
+                val destinationUri = job.destinationUri ?: return@forEach
+                val episode = metadata.optJSONArray("episodes")?.optInt(0) ?: 0
+                val seasonNumber = metadata.optInt("season", -1).takeIf { it >= 0 } ?: 0
+                val itemId = if (mediaType == "movie") {
+                    "movie:$tmdbId:${job.id}"
+                } else {
+                    "tv:$tmdbId:$seasonNumber:$episode:${job.id}"
+                }
+                catalog.upsert(LibraryCatalogItem(
+                    id = itemId,
+                    tmdbId = tmdbId,
+                    mediaType = mediaType,
+                    title = metadata.optString("title"),
+                    year = metadata.optInt("year", -1).takeIf { it > 0 },
+                    relativePath = job.relativePath,
+                    documentUri = destinationUri,
+                    volumeId = job.destinationVolumeId,
+                    availability = CatalogAvailability.AVAILABLE
+                ))
+                metadata.put("catalogued", true)
+                importJobStore.updateMetadataJson(job.id, metadata.toString())
+            }
+        } finally {
+            catalog.close()
         }
     }
 

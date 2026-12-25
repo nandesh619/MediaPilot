@@ -10,7 +10,7 @@ import android.database.sqlite.SQLiteOpenHelper
  * Small durable import-job journal. SQLite transactions protect state changes
  * across process death; this store deliberately does not perform file I/O.
  */
-class ImportJobStore(context: Context) : ImportJobRepository,
+class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJobStore,
     SQLiteOpenHelper(context.applicationContext, DATABASE_NAME, null, DATABASE_VERSION) {
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -29,6 +29,7 @@ class ImportJobStore(context: Context) : ImportJobRepository,
                 destination_uri TEXT,
                 attempt_count INTEGER NOT NULL DEFAULT 0,
                 last_error TEXT,
+                metadata_json TEXT,
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL
             )
@@ -38,8 +39,11 @@ class ImportJobStore(context: Context) : ImportJobRepository,
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Schema migrations must be added here before incrementing DATABASE_VERSION.
-        if (oldVersion < 1) onCreate(db)
+        if (oldVersion < 1) {
+            onCreate(db)
+        } else if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE $TABLE ADD COLUMN metadata_json TEXT")
+        }
     }
 
     fun enqueue(job: ImportJob): ImportJob {
@@ -49,6 +53,69 @@ class ImportJobStore(context: Context) : ImportJobRepository,
         require(job.state == ImportJobState.QUEUED) { "New import jobs must start queued." }
         writableDatabase.insertOrThrow(TABLE, null, job.toValues())
         return job
+    }
+
+    /**
+     * Idempotent enqueue for completed torrent scans. A repeated service poll or
+     * process restart must not create duplicate jobs for the same stable file ID.
+     */
+    override fun enqueueIfAbsent(job: ImportJob): Boolean {
+        require(job.sourcePath.isNotBlank()) { "Source path is required." }
+        require(job.destinationTreeUri.isNotBlank()) { "Destination tree URI is required." }
+        require(job.relativePath.isNotBlank()) { "Destination relative path is required." }
+        require(job.state == ImportJobState.QUEUED) { "New import jobs must start queued." }
+        return writableDatabase.insertWithOnConflict(
+            TABLE, null, job.toValues(), SQLiteDatabase.CONFLICT_IGNORE
+        ) != -1L
+    }
+
+    fun listQueuedJobs(): List<ImportJob> =
+        readableDatabase.query(TABLE, null, "state = ?", arrayOf(ImportJobState.QUEUED.name),
+            null, null, "created_at ASC").use { it.toImportJobs() }
+
+    fun listCompletedJobs(): List<ImportJob> =
+        readableDatabase.query(TABLE, null, "state = ?", arrayOf(ImportJobState.COMPLETED.name),
+            null, null, "updated_at ASC").use { it.toImportJobs() }
+
+    /** Queued and completed jobs whose TMDB identity has not yet been resolved. */
+    fun listJobsNeedingMetadata(): List<ImportJob> =
+        readableDatabase.query(
+            TABLE, null,
+            "metadata_json IS NULL AND state IN (?, ?, ?, ?)",
+            arrayOf(
+                ImportJobState.QUEUED.name,
+                ImportJobState.RETRY_PENDING.name,
+                ImportJobState.NEEDS_STORAGE.name,
+                ImportJobState.COMPLETED.name
+            ),
+            null, null, "created_at ASC"
+        ).use { it.toImportJobs() }
+
+    /** Persist identification/review state in the same durable journal as the file move. */
+    fun updateMetadataJson(id: String, metadataJson: String): Boolean {
+        require(metadataJson.isNotBlank()) { "Metadata JSON is required." }
+        val values = ContentValues().apply {
+            put("metadata_json", metadataJson)
+            put("updated_at", System.currentTimeMillis())
+        }
+        return writableDatabase.update(TABLE, values, "id = ?", arrayOf(id)) == 1
+    }
+
+    fun updateQueuedRelativePath(id: String, relativePath: String): Boolean {
+        require(relativePath.isNotBlank()) { "Planned destination path is required." }
+        val values = ContentValues().apply {
+            put("relative_path", relativePath)
+            put("updated_at", System.currentTimeMillis())
+        }
+        return writableDatabase.update(
+            TABLE, values, "id = ? AND state IN (?, ?, ?)",
+            arrayOf(
+                id,
+                ImportJobState.QUEUED.name,
+                ImportJobState.RETRY_PENDING.name,
+                ImportJobState.NEEDS_STORAGE.name
+            )
+        ) == 1
     }
 
     override fun get(id: String): ImportJob? =
@@ -159,6 +226,7 @@ class ImportJobStore(context: Context) : ImportJobRepository,
         put("destination_uri", destinationUri)
         put("attempt_count", attemptCount)
         put("last_error", lastError)
+        put("metadata_json", metadataJson)
         put("created_at", createdAt)
         put("updated_at", updatedAt)
     }
@@ -180,6 +248,7 @@ class ImportJobStore(context: Context) : ImportJobRepository,
         destinationUri = getStringOrNull("destination_uri"),
         attemptCount = getInt(getColumnIndexOrThrow("attempt_count")),
         lastError = getStringOrNull("last_error"),
+        metadataJson = getStringOrNull("metadata_json"),
         createdAt = getLong(getColumnIndexOrThrow("created_at")),
         updatedAt = getLong(getColumnIndexOrThrow("updated_at"))
     )
@@ -191,7 +260,7 @@ class ImportJobStore(context: Context) : ImportJobRepository,
 
     companion object {
         private const val DATABASE_NAME = "mediapilot_import_jobs.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
         private const val TABLE = "import_jobs"
     }
 }

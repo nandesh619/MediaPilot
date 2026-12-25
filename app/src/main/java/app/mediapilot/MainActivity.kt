@@ -17,6 +17,14 @@ import app.mediapilot.torrent.TorrentQueueStore
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
@@ -114,11 +122,11 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(
                 typography = MediaPilotTypography,
                 colorScheme = darkColorScheme(
-                    primary = Color(0xFFC8F29B), onPrimary = Color(0xFF17243A),
-                    secondary = Color(0xFF35C5DE), tertiary = Color(0xFFD6BDE8),
-                    background = Color(0xFF17263F), surface = Color(0xFF1D2E4B),
-                    surfaceVariant = Color(0xFF263957), onSurface = Color(0xFFF2F5FA),
-                    onSurfaceVariant = Color(0xFFAFBCD0), error = Color(0xFFFF8B8B)
+                    primary = Color(0xFFE78A4D), onPrimary = Color(0xFF171513),
+                    secondary = Color(0xFFAAA59D), tertiary = Color(0xFFAAA59D),
+                    background = Color(0xFF0C0C0B), surface = Color(0xFF171715),
+                    surfaceVariant = Color(0xFF252420), onSurface = Color(0xFFF2F0EC),
+                    onSurfaceVariant = Color(0xFFA9A59D), error = Color(0xFFE78A4D)
                 )
             ) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -209,12 +217,20 @@ private fun MediaPilotApp(
             })
         },
         bottomBar = {
-            NavigationBar(containerColor = Color(0xFF1D2E4B)) {
-                listOf("Discover", "Library", "Downloads", "Logs", "Settings").forEachIndexed { index, label ->
+            NavigationBar(containerColor = Color(0xFF171715)) {
+                listOf(
+                    "Discover" to Icons.Filled.Explore,
+                    "Library" to Icons.Filled.VideoLibrary,
+                    "Downloads" to Icons.Filled.Download,
+                    "Server" to Icons.Filled.Dns,
+                    "Logs" to Icons.Filled.Article,
+                    "Settings" to Icons.Filled.Settings
+                ).forEachIndexed { index, item ->
+                    val (label, icon) = item
                     NavigationBarItem(
                         selected = selectedTab == index,
                         onClick = { selectedTab = index },
-                        icon = {},
+                        icon = { Icon(imageVector = icon, contentDescription = label) },
                         label = { Text(label) }
                     )
                 }
@@ -322,7 +338,15 @@ private fun MediaPilotApp(
                     CircularProgressIndicator()
                     Text("Starting download service…")
                 }
-            3 -> LogsScreen(
+            3 -> ServerScreen(
+                webToken = webToken,
+                webRunning = webRunning,
+                torrentEngineReady = torrentEngine != null,
+                onStartWeb = { onStartWeb(); webRunning = true },
+                onStopWeb = { onStopWeb(); webRunning = false },
+                modifier = Modifier.padding(innerPadding)
+            )
+            4 -> LogsScreen(
                 providerLogs = providerLogs,
                 torrentDiagnostics = torrentDiagnostics,
                 modifier = Modifier.padding(innerPadding)
@@ -343,6 +367,99 @@ private fun MediaPilotApp(
     }
 }
 
+
+
+@Composable
+private fun ServerScreen(
+    webToken: String,
+    webRunning: Boolean,
+    torrentEngineReady: Boolean,
+    onStartWeb: () -> Unit,
+    onStopWeb: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val address = "http://" + getLanAddress() + ":" + MediaPilotWebService.PORT
+    val shareText = "MediaPilot dashboard: $address\\nOwner token: $webToken"
+
+    Column(
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text("Server", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+        Text(
+            "Headless media server controls and connection details.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("SERVER STATUS", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (webRunning) "Running" else "Stopped", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                Text("Web dashboard · " + if (webRunning) "Online" else "Offline", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Torrent engine · " + if (torrentEngineReady) "Ready" else "Starting", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(onClick = onStartWeb, enabled = !webRunning) { Text("Start server") }
+                    OutlinedButton(onClick = onStopWeb, enabled = webRunning) { Text("Stop") }
+                }
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("DASHBOARD ADDRESS", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(address, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                OutlinedButton(onClick = { clipboard.setText(AnnotatedString(address)) }) { Text("Copy address") }
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("OWNER TOKEN", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    webToken,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = { clipboard.setText(AnnotatedString(webToken)) }) { Text("Copy token") }
+                    Button(onClick = {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, shareText)
+                        }
+                        context.startActivity(Intent.createChooser(send, "Share MediaPilot connection"))
+                    }) { Text("Share") }
+                }
+                Text(
+                    "This token stays on this device unless you choose to share it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun DownloadsScreen(engine: MediaPilotTorrentEngine, modifier: Modifier = Modifier) {
@@ -401,7 +518,7 @@ private fun DownloadsScreen(engine: MediaPilotTorrentEngine, modifier: Modifier 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(
                             shape = androidx.compose.foundation.shape.CircleShape,
-                            color = if (engineStarted) Color(0xFFC8F29B) else MaterialTheme.colorScheme.error
+                            color = if (engineStarted) Color(0xFFE78A4D) else MaterialTheme.colorScheme.error
                         ) { Spacer(Modifier.size(9.dp)) }
                         Text(if (engineStarted) "  Engine running" else "  Engine stopped",
                             fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -505,7 +622,7 @@ private fun DownloadsScreen(engine: MediaPilotTorrentEngine, modifier: Modifier 
             var showRemoveDialog by remember(torrent.id) { mutableStateOf(false) }
             val accent = when (torrent.state) {
                 app.mediapilot.torrent.TorrentState.FINISHED,
-                app.mediapilot.torrent.TorrentState.SEEDING -> Color(0xFFC8F29B)
+                app.mediapilot.torrent.TorrentState.SEEDING -> Color(0xFFE78A4D)
                 app.mediapilot.torrent.TorrentState.ERROR,
                 app.mediapilot.torrent.TorrentState.STALLED -> Color(0xFF35C5DE)
                 app.mediapilot.torrent.TorrentState.DOWNLOADING -> Color(0xFFD6BDE8)
@@ -911,7 +1028,7 @@ private fun SettingsScreen(
             }
         }
         if (keyAccepted) {
-            Text("✓ Accepted", color = Color(0xFFC8F29B), style = MaterialTheme.typography.labelMedium)
+            Text("✓ Accepted", color = Color(0xFFE78A4D), style = MaterialTheme.typography.labelMedium)
         } else {
             Button(
                 enabled = apiKey.isNotBlank() && !validatingKey,
@@ -940,13 +1057,14 @@ private fun SettingsScreen(
         }
         keyMessage?.let {
             Text(it, style = MaterialTheme.typography.bodySmall,
-                color = if (keyAccepted) Color(0xFFC8F29B) else MaterialTheme.colorScheme.error)
+                color = if (keyAccepted) Color(0xFFE78A4D) else MaterialTheme.colorScheme.error)
         }
         Text(
             "Your key is stored locally on this device and sent only to TMDB for verification and searches.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        LibraryStorageSettings()
         Spacer(Modifier.height(18.dp))
         Text("Downloads", style = MaterialTheme.typography.titleLarge)
         Row(
