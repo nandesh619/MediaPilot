@@ -44,8 +44,8 @@ class MediaPilotLogStore(context: Context) {
     }
 
     fun read(limit: Int = 500): List<Entry> = synchronized(lock) {
-        if (!file.isFile) return@synchronized emptyList()
         val previous = File(file.parentFile, "events.previous.jsonl")
+        if (!file.isFile && !previous.isFile) return@synchronized emptyList()
         sequenceOf(previous, file).filter { it.isFile }.flatMap { it.readLines(Charsets.UTF_8).asSequence() }
             .filter { it.isNotBlank() }
             .mapNotNull { line ->
