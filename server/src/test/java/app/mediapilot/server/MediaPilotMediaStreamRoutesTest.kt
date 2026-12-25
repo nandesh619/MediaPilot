@@ -80,7 +80,6 @@ class MediaPilotMediaStreamRoutesTest {
     @Test fun unauthorizedAndMissingItemsDoNotStream() = testApplication {
         application {
             routing {
-                get("/unauthorized") { call.respond(io.ktor.http.HttpStatusCode.OK) }
                 mediaStreamRoutes(resolver(authorized = false))
             }
         }
