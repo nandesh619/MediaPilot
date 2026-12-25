@@ -11,18 +11,17 @@ class SubtitleImportCoordinator(context: Context) {
     private val credentials = SubtitleCredentialStore(context)
     private val writer = SafSubtitleFileWriter(context)
 
-    fun isConfigured(): Boolean = !credentials.get("opensubtitles_api_key").isNullOrBlank()
+    fun isConfigured(): Boolean = true
 
     suspend fun process(
         job: ImportJob,
         metadata: JSONObject
     ): SubtitleImportStatus {
-        val apiKey = credentials.get("opensubtitles_api_key")
-            ?: return SubtitleImportStatus.NOT_CONFIGURED
+        val apiKey = credentials.get("opensubtitles_api_key").orEmpty()
         val username = credentials.get("opensubtitles_username")
         val password = credentials.get("opensubtitles_password")
         return try {
-            val providers = listOf<SubtitleProvider>(SubF2MProvider(), OpenSubtitlesProvider(apiKey, username, password))
+            val providers = buildList<SubtitleProvider> {\n                add(SubF2MProvider())\n                if (apiKey.isNotBlank()) add(OpenSubtitlesProvider(apiKey, username, password))\n            }
             val registry = SubtitleProviderRegistry(providers)
             val mediaType = when (metadata.optString("media_type")) {
                 "movie" -> SubtitleMediaType.MOVIE
