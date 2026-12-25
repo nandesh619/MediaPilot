@@ -1287,18 +1287,14 @@ class MediaPilotWebService : Service() {
                             MediaStreamResolution.Available(length, mime) { offset ->
                                 val live = contentResolver.openFileDescriptor(uri, "r")
                                     ?: throw java.io.IOException("Media storage disconnected before streaming")
-                                val input = java.io.FileInputStream(live.fileDescriptor)
+                                val input = android.os.ParcelFileDescriptor.AutoCloseInputStream(live)
                                 try {
                                     input.channel.position(offset)
                                 } catch (error: Exception) {
-                                    try { input.close() } finally { live.close() }
+                                    input.close()
                                     throw error
                                 }
-                                object : java.io.FilterInputStream(input) {
-                                    override fun close() {
-                                        try { super.close() } finally { live.close() }
-                                    }
-                                }
+                                input
                             }
                         } finally {
                             catalog.close()
