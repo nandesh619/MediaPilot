@@ -40,6 +40,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Process-lifetime owner for the libtorrent session. The Activity only observes
@@ -49,6 +51,7 @@ class MediaPilotTorrentService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var foregroundActive = false
     private lateinit var importJobStore: ImportJobStore
+    private val subtitleProcessingMutex = Mutex()
 
     override fun onCreate() {
         super.onCreate()
@@ -384,6 +387,7 @@ class MediaPilotTorrentService : Service() {
                 metadata.put("subtitle_status", "processing")
                 importJobStore.updateMetadataJson(job.id, metadata.toString())
                 serviceScope.launch {
+                    subtitleProcessingMutex.withLock {
                     val result = withTimeoutOrNull(SUBTITLE_PROCESS_TIMEOUT_MS) {
                         subtitleCoordinator.process(job, metadata)
                     } ?: app.mediapilot.library.SubtitleImportStatus.FAILED
@@ -398,8 +402,9 @@ class MediaPilotTorrentService : Service() {
                     runCatching { importJobStore.updateMetadataJson(job.id, metadata.toString()) }
                     MediaPilotLogStore(this@MediaPilotTorrentService).record(
                         if (result == app.mediapilot.library.SubtitleImportStatus.FAILED) "WARN" else "INFO",
-                        "SUBTITLES", "OpenSubtitles processing: ${result.name.lowercase()}"
+                        "SUBTITLES", "Subtitle processing: ${result.name.lowercase()}"
                     )
+                    }
                 }
             }
         } finally {
