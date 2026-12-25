@@ -14,7 +14,8 @@ data class TorrentQueueEntry(
     val magnetUri: String,
     val saveDirectory: String,
     val paused: Boolean = false,
-    val addedAtEpochMillis: Long = System.currentTimeMillis()
+    val addedAtEpochMillis: Long = System.currentTimeMillis(),
+    val isNsfw: Boolean = false
 )
 
 class TorrentQueueStore(private val file: File) {
@@ -61,7 +62,9 @@ class TorrentQueueStore(private val file: File) {
                 magnetUri = magnet,
                 saveDirectory = directory,
                 paused = pausedValue.toBoolean(),
-                addedAtEpochMillis = addedAt
+                addedAtEpochMillis = addedAt,
+                isNsfw = properties.getProperty(prefix + "nsfw", "false").toBooleanStrictOrNull()
+                    ?: error("Torrent queue entry $index has an invalid NSFW classification")
             )
         }
     }
@@ -102,6 +105,7 @@ class TorrentQueueStore(private val file: File) {
                 setProperty(prefix + "directory", entry.saveDirectory)
                 setProperty(prefix + "paused", entry.paused.toString())
                 setProperty(prefix + "addedAt", entry.addedAtEpochMillis.toString())
+                setProperty(prefix + "nsfw", entry.isNsfw.toString())
             }
         }
         val temp = temporaryFile

@@ -16,18 +16,18 @@ internal class TorrentQueueRegistration(
     private val isActive: (String) -> Boolean,
     private val activate: (TorrentQueueEntry) -> Unit
 ) {
-    fun register(magnetUri: String, saveDirectory: File): String {
+    fun register(magnetUri: String, saveDirectory: File, isNsfw: Boolean = false): String {
         val id = canonicalId(magnetUri)
         val existing = load().firstOrNull { entry ->
             runCatching { canonicalId(entry.magnetUri) }.getOrNull() == id
         }
         if (existing != null) {
-            val canonicalEntry = existing.copy(id = id)
-            if (!existing.id.equals(id, ignoreCase = true)) {
-                // Commit the canonical row before removing its legacy identity. If
-                // removal fails, startup reconciliation collapses both rows again.
+            val canonicalEntry = existing.copy(id = id, isNsfw = existing.isNsfw || isNsfw)
+            if (canonicalEntry != existing) {
+                // Persist category changes even when the info-hash is already canonical.
+                // Commit the canonical row before removing any legacy identity.
                 upsert(canonicalEntry)
-                remove(existing.id)
+                if (!existing.id.equals(id, ignoreCase = true)) remove(existing.id)
             }
             if (!isActive(id)) activate(canonicalEntry)
             return id
@@ -42,7 +42,8 @@ internal class TorrentQueueRegistration(
             id = id,
             magnetUri = magnetUri,
             saveDirectory = directory.absolutePath,
-            paused = false
+            paused = false,
+            isNsfw = isNsfw
         )
 
         // This is the commit point. If persistence throws, activate is never called.

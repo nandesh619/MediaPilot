@@ -16,6 +16,7 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":logging"))
     implementation(project(":tmdb"))
     implementation(project(":providers"))
     implementation(project(":indexer"))

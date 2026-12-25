@@ -37,7 +37,8 @@ enum class TorrentState {
 data class CompletedTorrentDownload(
     val id: String,
     val name: String,
-    val directory: File
+    val directory: File,
+    val isNsfw: Boolean = false
 )
 
 data class TorrentSnapshot(
@@ -267,7 +268,7 @@ class MediaPilotTorrentEngine(
      * saveDirectory is the downloads root. Every magnet gets a deterministic,
      * isolated child directory so similarly named torrents cannot collide.
      */
-    suspend fun addMagnet(magnetUri: String, saveDirectory: File): String = withContext(Dispatchers.IO) {
+    suspend fun addMagnet(magnetUri: String, saveDirectory: File, isNsfw: Boolean = false): String = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             check(started) { "Torrent engine is not started" }
             require(magnetUri.startsWith("magnet:?", ignoreCase = true)) { "Invalid magnet URI" }
@@ -295,7 +296,7 @@ class MediaPilotTorrentEngine(
                         )
                     }
                 }
-            ).register(magnetUri, saveDirectory)
+            ).register(magnetUri, saveDirectory, isNsfw)
         }
     }
 
@@ -450,7 +451,8 @@ class MediaPilotTorrentEngine(
             CompletedTorrentDownload(
                 id = id,
                 name = status.name().takeIf { it.isNotBlank() } ?: id,
-                directory = File(entry.saveDirectory)
+                directory = File(entry.saveDirectory),
+                isNsfw = entry.isNsfw
             )
         }
     }

@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.IBinder
 import android.net.Uri
 import androidx.core.app.NotificationCompat
+import app.mediapilot.logging.MediaPilotLogStore
 import app.mediapilot.library.ImportJobStore
 import app.mediapilot.library.CompletedTorrentImportEnqueuer
 import app.mediapilot.library.CompletedImportJobStore
@@ -19,6 +20,7 @@ import app.mediapilot.library.MediaFilenameParser
 import app.mediapilot.library.MediaImportPlanner
 import app.mediapilot.library.MediaImportPlanStatus
 import app.mediapilot.library.LibraryCatalogStore
+import app.mediapilot.library.NsfwClassification
 import app.mediapilot.library.LibraryCatalogItem
 import app.mediapilot.library.CatalogAvailability
 import app.mediapilot.tmdb.TmdbClient
@@ -50,6 +52,8 @@ class MediaPilotTorrentService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        MediaPilotLogStore(this).record("INFO", "TORRENT_SERVICE", "Torrent service created")
+        MediaPilotLogStore(this).record("INFO", "IMPORT", "Import recovery coordinator initialized")
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
         foregroundActive = true
@@ -91,12 +95,15 @@ class MediaPilotTorrentService : Service() {
                 // Identify queued media before recovery moves files. Also revisit
                 // completed jobs so a missing/late TMDB key never loses catalogue metadata.
                 planQueuedImports()
+                MediaPilotLogStore(this@MediaPilotTorrentService).record("INFO", "IMPORT", "Interrupted import recovery started")
                 val summary = importRecovery.runOnce()
+                MediaPilotLogStore(this@MediaPilotTorrentService).record("INFO", "IMPORT", "Interrupted import recovery completed · ${summary.failed} failed · ${summary.needsReview} need review")
                 registerCompletedImports()
                 if (summary.needsReview > 0 || summary.failed > 0) {
                     updateNotificationText("Import recovery: ${summary.needsReview} need review, ${summary.failed} retrying")
                 }
             } catch (failure: Exception) {
+                MediaPilotLogStore(this@MediaPilotTorrentService).record("ERROR", "IMPORT", "Initial import recovery failed: ${failure.javaClass.simpleName}")
                 updateNotificationText("Import recovery needs attention: " +
                     (failure.message ?: failure.javaClass.simpleName))
             }
@@ -104,13 +111,21 @@ class MediaPilotTorrentService : Service() {
             val recoveryPolicy = TorrentServiceRecoveryPolicy()
             var lastResumeSaveAt = 0L
             var lastImportRecoveryAt = System.currentTimeMillis()
+            var lastLoggedStorageState = ""
             var healthySince = 0L
+            var lastLoggedEngineDiagnostic = ""
             while (currentCoroutineContext().isActive) {
                 try {
                     currentEngine.start()
+                    MediaPilotLogStore(this@MediaPilotTorrentService).record("INFO", "TORRENT_ENGINE", "Native torrent engine started")
                     healthySince = System.currentTimeMillis()
                     while (currentCoroutineContext().isActive) {
                         val torrents = currentEngine.snapshots()
+                        val newestDiagnostic = currentEngine.diagnostics().firstOrNull().orEmpty()
+                        if (newestDiagnostic.isNotBlank() && newestDiagnostic != lastLoggedEngineDiagnostic) {
+                            MediaPilotLogStore(this@MediaPilotTorrentService).recordIfChanged("WARN", "TORRENT_ENGINE", newestDiagnostic)
+                            lastLoggedEngineDiagnostic = newestDiagnostic
+                        }
                         val activeDownloads = torrents.count { !it.paused && !it.finished }
                         val keepIdle = getSharedPreferences("mediapilot", MODE_PRIVATE)
                             .getBoolean(KEEP_IDLE_SERVICE_PREF, false)
@@ -141,23 +156,59 @@ class MediaPilotTorrentService : Service() {
                                     .getString("library_tree_uri", null)
                                 if (!selectedTree.isNullOrBlank()) {
                                     val treeUri = Uri.parse(selectedTree)
-                                    if (SafStorageAccess.inspectTree(this@MediaPilotTorrentService, treeUri).isAvailable) {
-                                        currentEngine.snapshots().filter { it.finished }.forEach { snapshot ->
-                                            val completed = currentEngine.completedDownload(snapshot.id) ?: return@forEach
-                                            val queued = completedImportEnqueuer.enqueue(
-                                                completed.id, completed.name, completed.directory, treeUri
+                                    val storageStatus = SafStorageAccess.inspectTree(this@MediaPilotTorrentService, treeUri)
+                                    val storageState = storageStatus.state.name.lowercase()
+                                    if (storageState != lastLoggedStorageState) {
+                                        MediaPilotLogStore(this@MediaPilotTorrentService).record(
+                                            if (storageStatus.isAvailable) "INFO" else "WARN",
+                                            "STORAGE", "Selected library storage state changed: $storageState"
+                                        )
+                                        lastLoggedStorageState = storageState
+                                    }
+                                    // Queue against the saved tree even while it is offline. Once the
+                                    // journal is durable, release the torrent handle so it cannot seed.
+                                    currentEngine.snapshots().filter { it.finished }.forEach { snapshot ->
+                                        val completed = currentEngine.completedDownload(snapshot.id) ?: return@forEach
+                                        val queued = runCatching {
+                                            completedImportEnqueuer.enqueue(
+                                                completed.id, completed.name, completed.directory, treeUri, completed.isNsfw
                                             )
-                                            if (queued >= 0) {
-                                                currentEngine.releaseCompletedDownload(completed.id)
-                                                updateNotificationText("Import queued · ${completed.name}")
-                                            }
+                                        }.getOrElse { failure ->
+                                            // A payload that cannot be journaled must not seed indefinitely.
+                                            currentEngine.pause(completed.id)
+                                            MediaPilotLogStore(this@MediaPilotTorrentService).record(
+                                                "ERROR", "IMPORT", "Completed payload could not be journaled; torrent paused: ${failure.javaClass.simpleName}"
+                                            )
+                                            return@forEach
                                         }
+                                        if (queued >= 0) {
+                                            MediaPilotLogStore(this@MediaPilotTorrentService).record(
+                                                "INFO", "IMPORT", "Completed payload journaled; releasing torrent without seeding"
+                                            )
+                                            currentEngine.releaseCompletedDownload(completed.id)
+                                            updateNotificationText("Import queued · ${completed.name}")
+                                        }
+                                    }
+                                } else {
+                                    // No destination has been selected yet. Pause finished torrents
+                                    // rather than leaving them active in a seeding state.
+                                    currentEngine.snapshots().filter { it.finished && !it.paused }.forEach { snapshot ->
+                                        currentEngine.pause(snapshot.id)
+                                    }
+                                    if (lastLoggedStorageState != "not_configured") {
+                                        MediaPilotLogStore(this@MediaPilotTorrentService).record(
+                                            "WARN", "STORAGE", "Library storage is not configured; completed torrents paused"
+                                        )
+                                        lastLoggedStorageState = "not_configured"
                                     }
                                 }
                                 planQueuedImports()
-                                importRecovery.runOnce()
+                                importRecovery.runOnce().also { summary ->
+                                    MediaPilotLogStore(this@MediaPilotTorrentService).record("INFO", "IMPORT", "Periodic import recovery completed · ${summary.failed} failed · ${summary.needsReview} need review")
+                                }
                                 registerCompletedImports()
                             }.onFailure { recoveryFailure ->
+                                MediaPilotLogStore(this@MediaPilotTorrentService).record("ERROR", "IMPORT", "Periodic import recovery failed: ${recoveryFailure.javaClass.simpleName}")
                                 updateNotificationText("Import recovery needs attention: " +
                                     (recoveryFailure.message ?: recoveryFailure.javaClass.simpleName))
                             }
@@ -175,6 +226,7 @@ class MediaPilotTorrentService : Service() {
                         foregroundActive = true
                     }
                     val detail = failure.message ?: failure.javaClass.simpleName
+                    MediaPilotLogStore(this@MediaPilotTorrentService).record("ERROR", "TORRENT_ENGINE", "Engine loop failure: $detail")
                     currentEngine.recordServiceDiagnostic("Engine loop failure: $detail")
                     updateNotificationText("Torrent engine recovering: $detail")
                     // Tear down a partially failed session before retrying start().
@@ -208,6 +260,7 @@ class MediaPilotTorrentService : Service() {
     private suspend fun planQueuedImports() {
         val pendingJobs = importJobStore.listJobsNeedingMetadata()
         if (pendingJobs.isEmpty()) return
+        MediaPilotLogStore(this).record("INFO", "IMPORT", "Media identification started · ${pendingJobs.size} queued jobs")
         val apiKey = getSharedPreferences("mediapilot", MODE_PRIVATE)
             .getString("tmdb_api_key", "").orEmpty().trim()
         val client = TmdbClient()
@@ -220,7 +273,7 @@ class MediaPilotTorrentService : Service() {
                 val plan = if (parsed.kind == app.mediapilot.library.ParsedMediaKind.UNKNOWN ||
                     parsedTitle == null
                 ) {
-                    MediaImportPlanner.plan(job.relativePath, parsed, emptyList())
+                    MediaImportPlanner.plan(job.relativePath, parsed, emptyList(), isNsfw = job.isNsfw)
                 } else {
                     // Keep valid media jobs pending until a key is configured. This
                     // allows a later Settings update to identify already-imported files.
@@ -230,7 +283,7 @@ class MediaPilotTorrentService : Service() {
                     } else {
                         TmdbMediaType.TV
                     }
-                    val results = client.search(apiKey, parsedTitle, mediaType)
+                    val results = client.search(apiKey, parsedTitle, mediaType, includeAdult = job.isNsfw)
                     val episodes = if (
                         mediaType == TmdbMediaType.TV &&
                         parsed.kind == app.mediapilot.library.ParsedMediaKind.EPISODE
@@ -245,7 +298,7 @@ class MediaPilotTorrentService : Service() {
                     } else {
                         emptyList()
                     }
-                    MediaImportPlanner.plan(job.relativePath, parsed, results, episodes)
+                    MediaImportPlanner.plan(job.relativePath, parsed, results, episodes, isNsfw = job.isNsfw)
                 }
 
                 if (plan.status == MediaImportPlanStatus.READY &&
@@ -271,6 +324,7 @@ class MediaPilotTorrentService : Service() {
                 }
                 importJobStore.updateMetadataJson(job.id, metadata.toString())
             } catch (failure: Exception) {
+                MediaPilotLogStore(this).record("ERROR", "IMPORT", "Media identification failed: ${failure.javaClass.simpleName}")
                 updateNotificationText("Media identification will retry: " +
                     (failure.message ?: failure.javaClass.simpleName))
             }
@@ -297,6 +351,7 @@ class MediaPilotTorrentService : Service() {
                 } else {
                     "tv:$tmdbId:$seasonNumber:$episode:${job.id}"
                 }
+                MediaPilotLogStore(this).record("INFO", "IMPORT", "Completed import added to library catalogue")
                 catalog.upsert(LibraryCatalogItem(
                     id = itemId,
                     tmdbId = tmdbId,
@@ -306,7 +361,8 @@ class MediaPilotTorrentService : Service() {
                     relativePath = job.relativePath,
                     documentUri = destinationUri,
                     volumeId = job.destinationVolumeId,
-                    availability = CatalogAvailability.AVAILABLE
+                    availability = CatalogAvailability.AVAILABLE,
+                    nsfwClassification = if (job.isNsfw) NsfwClassification.NSFW else NsfwClassification.SAFE
                 ))
                 metadata.put("catalogued", true)
                 importJobStore.updateMetadataJson(job.id, metadata.toString())
@@ -319,6 +375,7 @@ class MediaPilotTorrentService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onDestroy() {
+        MediaPilotLogStore(this).record("INFO", "TORRENT_SERVICE", "Torrent service stopping")
         val scopeJob = serviceScope.coroutineContext[kotlinx.coroutines.Job]
         // Stop new monitor/save calls before taking the engine mutex for shutdown.
         scopeJob?.cancel()
