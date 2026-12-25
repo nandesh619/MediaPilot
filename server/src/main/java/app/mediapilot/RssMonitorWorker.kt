@@ -16,6 +16,7 @@ import app.mediapilot.indexer.IndexerCatalog
 import app.mediapilot.server.MediaPilotResourceOwnershipStore
 import app.mediapilot.server.OwnedResourceType
 import app.mediapilot.providers.*
+import app.mediapilot.logging.MediaPilotLogStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import org.json.JSONArray
@@ -38,6 +39,7 @@ class RssMonitorWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val monitored = (0 until records.length()).mapNotNull { records.optJSONObject(it) }
             .filter { it.optBoolean("monitored", true) && it.optString("state") !in setOf("download_started", "download_queued") }
         if (monitored.isEmpty()) return Result.success()
+        MediaPilotLogStore(applicationContext).record("INFO", "MONITOR", "RSS monitor scan started · ${monitored.size} active monitors")
         val claimedIds = mutableSetOf<String>()
         return try {
             if (isStopped) return Result.retry()
@@ -112,6 +114,7 @@ class RssMonitorWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 }
             }
             prefs.edit().putLong(PREF_LAST_SUCCESS, System.currentTimeMillis()).apply()
+            MediaPilotLogStore(applicationContext).record("INFO", "MONITOR", "RSS monitor scan completed")
             Result.success()
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             claimedIds.forEach { claimedId ->
@@ -120,7 +123,8 @@ class RssMonitorWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 )
             }
             throw cancelled
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            MediaPilotLogStore(applicationContext).record("ERROR", "MONITOR", "RSS monitor scan failed: ${failure.javaClass.simpleName}")
             prefs.edit().putLong(PREF_LAST_ERROR, System.currentTimeMillis()).apply()
             Result.retry()
         }
