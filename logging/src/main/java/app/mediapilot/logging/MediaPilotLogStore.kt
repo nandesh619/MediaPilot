@@ -8,6 +8,14 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
+internal fun sanitizeMediaPilotLogMessage(message: String): String = message
+    .replace(Regex("(?i)https?://[^\\s]+"), "[url redacted]")
+    .replace(Regex("(?i)magnet:\\?[^\\s]+"), "[magnet redacted]")
+    .replace(Regex("(?i)bearer\\s+[^\\s]+"), "Bearer [redacted]")
+    .replace(Regex("[\\r\\n\\t]+"), " ")
+    .take(1200)
+
+
 /** Small, append-only diagnostic journal. Secrets and request bodies must never be passed here. */
 class MediaPilotLogStore(context: Context) {
     private val file = File(File(context.noBackupFilesDir, "mediapilot-logs"), "events.jsonl")
@@ -26,12 +34,7 @@ class MediaPilotLogStore(context: Context) {
     fun record(level: String, source: String, message: String) {
         val safeLevel = level.uppercase(Locale.US).take(12)
         val safeSource = source.take(48)
-        val safeMessage = message
-            .replace(Regex("(?i)https?://[^\\s]+"), "[url redacted]")
-            .replace(Regex("(?i)magnet:\\?[^\\s]+"), "[magnet redacted]")
-            .replace(Regex("(?i)bearer\\s+[^\\s]+"), "Bearer [redacted]")
-            .replace(Regex("[\\r\\n\\t]+"), " ")
-            .take(1200)
+        val safeMessage = sanitizeMediaPilotLogMessage(message)
         synchronized(lock) {
             file.parentFile?.mkdirs()
             if (file.exists() && file.length() >= MAX_BYTES) {
