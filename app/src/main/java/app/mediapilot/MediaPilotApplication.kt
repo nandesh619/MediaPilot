@@ -12,10 +12,13 @@ class MediaPilotApplication : Application() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, failure ->
             runCatching {
+                val frames = failure.stackTrace.take(12).joinToString(" <- ") {
+                    "${it.className}.${it.methodName}:${it.lineNumber}"
+                }
                 logs.record(
                     "FATAL",
                     "CRASH",
-                    "Uncaught exception on thread ${thread.name}: ${failure.javaClass.name}: "uncaught exception""
+                    "Uncaught exception on thread ${thread.name}: ${failure.javaClass.name}; frames: $frames"
                 )
             }
             if (previous != null) previous.uncaughtException(thread, failure)
