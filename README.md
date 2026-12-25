@@ -21,6 +21,7 @@ The target host is the rooted Realme Pad (Android 13). MediaPilot is independent
 - SAF library-folder selection for internal, microSD and USB-attached storage.
 - Completed-torrent import jobs, verified file movement, conservative rename planning and library catalogue.
 - Account roles: Root, Normal User and Restricted User, with server-side NSFW authorization.
+- Persistent timestamped logs for API requests, server/torrent lifecycle and provider diagnostics; Root-only Web viewer with filters and export, plus Android log history and copy.
 - Authenticated library browsing and HTTP byte-range media streaming (200/206/416, HEAD metadata and 64-bit offsets); route-level tests cover the extracted HTTP streaming module. Physical Kodi seeking and SAF-provider behavior still require device verification.
 
 ## Gradle modules
@@ -35,6 +36,7 @@ The target host is the rooted Realme Pad (Android 13). MediaPilot is independent
 | `:torrent` | libtorrent integration, queue and resume persistence |
 | `:library` | SAF storage, import jobs, file verification and library catalogue |
 | `:server` | Ktor engine, all API routes, torrent/web foreground services, monitor workers and server orchestration |
+| `:logging` | Bounded persistent JSONL event journal, timestamp formatting and log export support |
 
 ## Development targets
 
