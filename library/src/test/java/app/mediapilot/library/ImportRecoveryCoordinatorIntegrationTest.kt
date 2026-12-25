@@ -104,6 +104,26 @@ class ImportRecoveryCoordinatorIntegrationTest {
         sourceModifiedAt = file.lastModified()
     )
 
+    private class TwoJobRepository(first: ImportJob, second: ImportJob) : ImportJobRepository {
+        private val jobs = linkedMapOf(first.id to first, second.id to second)
+        override fun listRecoverable() = jobs.values.filter { it.state in setOf(
+            ImportJobState.QUEUED, ImportJobState.RETRY_PENDING, ImportJobState.NEEDS_STORAGE, ImportJobState.NEEDS_REVIEW
+        ) }
+        override fun get(id: String) = jobs[id]
+        override fun transition(id: String, expected: ImportJobState, next: ImportJobState, lastError: String?, destinationUri: String?): Boolean {
+            val old = jobs[id] ?: return false
+            if (old.state != expected || !ImportJobStateMachine.canTransition(expected, next)) return false
+            jobs[id] = old.copy(state = next, lastError = lastError, destinationUri = destinationUri ?: old.destinationUri)
+            return true
+        }
+        override fun incrementAttemptAndRetry(id: String, expected: ImportJobState, lastError: String?): Boolean {
+            val old = jobs[id] ?: return false
+            if (old.state != expected) return false
+            jobs[id] = old.copy(state = ImportJobState.RETRY_PENDING, attemptCount = old.attemptCount + 1, lastError = lastError)
+            return true
+        }
+    }
+
     private class FakeMover(
         private val action: suspend (File, Uri, String) -> SafMoveResult
     ) : ImportFileMover {

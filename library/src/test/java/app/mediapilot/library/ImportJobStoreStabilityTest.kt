@@ -84,6 +84,45 @@ class ImportJobStoreStabilityTest {
             val saved = store.get("retry-job")!!
             assertEquals(ImportJobState.RETRY_PENDING, saved.state)
             assertEquals(1, saved.attemptCount)
+            assertTrue(saved.retryAfterAt > System.currentTimeMillis())
+        } finally {
+            store.close()
+            context.deleteDatabase("mediapilot_import_jobs.db")
+        }
+    }
+
+    @Test fun retryDeadlineAndErrorSurviveStoreReopen() {
+        val store = freshStore()
+        store.enqueue(job("retry-persist"))
+        store.transition("retry-persist", ImportJobState.QUEUED, ImportJobState.COPYING)
+        store.incrementAttemptAndRetry("retry-persist", ImportJobState.COPYING, "USB temporarily disconnected")
+        val expected = store.get("retry-persist")!!
+        store.close()
+
+        val reopened = ImportJobStore(context)
+        try {
+            val saved = reopened.get("retry-persist")!!
+            assertEquals(expected.retryAfterAt, saved.retryAfterAt)
+            assertEquals("USB temporarily disconnected", saved.lastError)
+        } finally {
+            reopened.close()
+            context.deleteDatabase("mediapilot_import_jobs.db")
+        }
+    }
+
+    @Test fun fifthFailedAttemptMovesJobToNeedsReview() {
+        val store = freshStore()
+        try {
+            store.enqueue(job("five-failures"))
+            repeat(5) { index ->
+                val state = if (index == 0) ImportJobState.QUEUED else ImportJobState.RETRY_PENDING
+                assertTrue(store.transition("five-failures", state, ImportJobState.COPYING))
+                assertTrue(store.incrementAttemptAndRetry("five-failures", ImportJobState.COPYING, "failure $index"))
+            }
+            val saved = store.get("five-failures")!!
+            assertEquals(5, saved.attemptCount)
+            assertEquals(ImportJobState.NEEDS_REVIEW, saved.state)
+            assertEquals(0L, saved.retryAfterAt)
         } finally {
             store.close()
             context.deleteDatabase("mediapilot_import_jobs.db")

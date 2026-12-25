@@ -30,6 +30,7 @@ data class ImportJob(
     val destinationVolumeId: String? = null,
     val destinationUri: String? = null,
     val attemptCount: Int = 0,
+    val retryAfterAt: Long = 0L,
     val lastError: String? = null,
     val metadataJson: String? = null,
     val isNsfw: Boolean = false,

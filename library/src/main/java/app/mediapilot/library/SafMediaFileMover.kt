@@ -103,10 +103,14 @@ class SafMediaFileMover(private val context: Context) : ImportFileMover {
                 }
             }
             if (temp == null) {
+                if (!sourceStillMatches()) return@withContext SafMoveResult(
+                    SafMoveStatus.VERIFICATION_FAILED, detail = "Source changed before copy; source was retained."
+                )
                 temp = try { parent.createFile("application/octet-stream", tempName) } catch (_: RuntimeException) { null }
                     ?: return@withContext SafMoveResult(SafMoveStatus.DESTINATION_UNAVAILABLE, detail = "Could not create temporary destination file.")
                 try {
                     FileInputStream(sourceFile).use { input ->
+                        if (!sourceStillMatches()) throw IllegalStateException("Source changed before copy started.")
                         resolver.openOutputStream(temp!!.uri, "w")?.use { output ->
                             input.copyTo(output, 64 * 1024)
                             output.flush()

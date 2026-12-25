@@ -28,6 +28,7 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
                 destination_volume_id TEXT,
                 destination_uri TEXT,
                 attempt_count INTEGER NOT NULL DEFAULT 0,
+                retry_after_at INTEGER NOT NULL DEFAULT 0,
                 last_error TEXT,
                 metadata_json TEXT,
                 is_nsfw INTEGER NOT NULL DEFAULT 0,
@@ -45,6 +46,7 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
         } else {
             if (oldVersion < 2) db.execSQL("ALTER TABLE $TABLE ADD COLUMN metadata_json TEXT")
             if (oldVersion < 3) db.execSQL("ALTER TABLE $TABLE ADD COLUMN is_nsfw INTEGER NOT NULL DEFAULT 0")
+            if (oldVersion < 4) db.execSQL("ALTER TABLE $TABLE ADD COLUMN retry_after_at INTEGER NOT NULL DEFAULT 0")
         }
     }
 
@@ -133,7 +135,7 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
         )
         val placeholders = states.joinToString(",") { "?" }
         return readableDatabase.query(
-            TABLE, null, "state IN ($placeholders)", states, null, null, "updated_at ASC"
+            TABLE, null, "(state IN ($placeholders) AND (state != ? OR retry_after_at <= ?))", states + arrayOf(ImportJobState.RETRY_PENDING.name, System.currentTimeMillis().toString()), null, null, "updated_at ASC"
         ).use { cursor -> cursor.toImportJobs() }
     }
 
@@ -153,6 +155,7 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
         }
         val values = ContentValues().apply {
             put("state", next.name)
+            if (next != ImportJobState.RETRY_PENDING) put("retry_after_at", 0L)
             put("updated_at", System.currentTimeMillis())
             put("last_error", lastError)
             if (destinationUri != null) put("destination_uri", destinationUri)
@@ -211,6 +214,8 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
             val values = ContentValues().apply {
                 put("state", nextState.name)
                 put("attempt_count", nextAttempt)
+                val delayMs = (30_000L * (1L shl (nextAttempt - 1).coerceIn(0, 6))).coerceAtMost(30 * 60_000L)
+                put("retry_after_at", if (nextState == ImportJobState.RETRY_PENDING) System.currentTimeMillis() + delayMs else 0L)
                 put("last_error", lastError ?: "Import attempt $nextAttempt failed.")
                 put("updated_at", System.currentTimeMillis())
             }
@@ -234,6 +239,7 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
         put("destination_volume_id", destinationVolumeId)
         put("destination_uri", destinationUri)
         put("attempt_count", attemptCount)
+        put("retry_after_at", retryAfterAt)
         put("last_error", lastError)
         put("metadata_json", metadataJson)
         put("is_nsfw", if (isNsfw) 1 else 0)
@@ -257,6 +263,7 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
         destinationVolumeId = getStringOrNull("destination_volume_id"),
         destinationUri = getStringOrNull("destination_uri"),
         attemptCount = getInt(getColumnIndexOrThrow("attempt_count")),
+        retryAfterAt = getLong(getColumnIndexOrThrow("retry_after_at")),
         lastError = getStringOrNull("last_error"),
         metadataJson = getStringOrNull("metadata_json"),
         isNsfw = getInt(getColumnIndexOrThrow("is_nsfw")) != 0,
@@ -272,7 +279,7 @@ class ImportJobStore(context: Context) : ImportJobRepository, CompletedImportJob
     companion object {
         private const val MAX_AUTOMATIC_ATTEMPTS = 5
         private const val DATABASE_NAME = "mediapilot_import_jobs.db"
-        private const val DATABASE_VERSION = 3
+        private const val DATABASE_VERSION = 4
         private const val TABLE = "import_jobs"
     }
 }

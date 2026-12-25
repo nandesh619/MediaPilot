@@ -57,7 +57,16 @@ class ImportRecoveryCoordinator(
                 ImportJobState.QUEUED,
                 ImportJobState.RETRY_PENDING,
                 ImportJobState.NEEDS_STORAGE -> {
-                    val status = storageInspector.inspect(Uri.parse(job.destinationTreeUri))
+                    val status = try {
+                        storageInspector.inspect(Uri.parse(job.destinationTreeUri))
+                    } catch (error: Exception) {
+                        store.transition(
+                            job.id, job.state, ImportJobState.NEEDS_STORAGE,
+                            lastError = "Could not inspect destination storage: ${error.message ?: error.javaClass.simpleName}"
+                        )
+                        waitingForStorage++
+                        return@forEach
+                    }
                     if (!status.isAvailable) {
                         if (job.state != ImportJobState.NEEDS_STORAGE) {
                             store.transition(
@@ -81,6 +90,7 @@ class ImportRecoveryCoordinator(
                         return@forEach
                     }
                     if (!store.transition(current.id, current.state, ImportJobState.COPYING)) {
+                        failed++
                         return@forEach
                     }
 
@@ -105,6 +115,17 @@ class ImportRecoveryCoordinator(
                     }
 
                     val result = try {
+                        // Recheck the queued snapshot immediately before handing the file to the mover.
+                        if (!source.exists() || !source.isFile || !source.canRead() ||
+                            source.length() != current.sourceSizeBytes || source.lastModified() != current.sourceModifiedAt
+                        ) {
+                            store.transition(
+                                current.id, ImportJobState.COPYING, ImportJobState.NEEDS_REVIEW,
+                                lastError = "Import source changed immediately before copy; source was retained."
+                            )
+                            needsReview++
+                            return@forEach
+                        }
                         mover.moveVerified(
                             source, Uri.parse(current.destinationTreeUri), current.relativePath
                         )
