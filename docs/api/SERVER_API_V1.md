@@ -1,6 +1,6 @@
 # MediaPilot Server API v1
 
-The Android application hosts this API directly through Ktor on port 8787. The API is designed for the browser dashboard and the separate Kodi-based MediaPilot TV client. It does not require Linux, Docker, Jellyfin, or another server process.
+The :server Android library hosts this API through Ktor on port 8787; the Android app starts and controls its foreground services. The API is designed for the browser dashboard and the separate Kodi-based MediaPilot TV client. It does not require Linux, Docker, Jellyfin, or another server process.
 
 ## Authentication and authorization
 
