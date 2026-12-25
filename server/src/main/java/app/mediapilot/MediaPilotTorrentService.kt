@@ -168,9 +168,18 @@ class MediaPilotTorrentService : Service() {
                                     // journal is durable, release the torrent handle so it cannot seed.
                                     currentEngine.snapshots().filter { it.finished }.forEach { snapshot ->
                                         val completed = currentEngine.completedDownload(snapshot.id) ?: return@forEach
-                                        val queued = completedImportEnqueuer.enqueue(
-                                            completed.id, completed.name, completed.directory, treeUri, completed.isNsfw
-                                        )
+                                        val queued = runCatching {
+                                            completedImportEnqueuer.enqueue(
+                                                completed.id, completed.name, completed.directory, treeUri, completed.isNsfw
+                                            )
+                                        }.getOrElse { failure ->
+                                            // A payload that cannot be journaled must not seed indefinitely.
+                                            currentEngine.pause(completed.id)
+                                            MediaPilotLogStore(this@MediaPilotTorrentService).record(
+                                                "ERROR", "IMPORT", "Completed payload could not be journaled; torrent paused: ${failure.javaClass.simpleName}"
+                                            )
+                                            return@forEach
+                                        }
                                         if (queued >= 0) {
                                             MediaPilotLogStore(this@MediaPilotTorrentService).record(
                                                 "INFO", "IMPORT", "Completed payload journaled; releasing torrent without seeding"
