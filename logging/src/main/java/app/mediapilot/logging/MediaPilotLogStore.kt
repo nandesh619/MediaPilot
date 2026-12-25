@@ -1,0 +1,79 @@
+package app.mediapilot.logging
+
+import android.content.Context
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+/** Small, append-only diagnostic journal. Secrets and request bodies must never be passed here. */
+class MediaPilotLogStore(context: Context) {
+    private val file = File(File(context.noBackupFilesDir, "mediapilot-logs"), "events.jsonl")
+
+    data class Entry(
+        val timestamp: Long,
+        val level: String,
+        val source: String,
+        val message: String
+    ) {
+        fun displayTime(): String = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
+            .apply { timeZone = TimeZone.getTimeZone("Asia/Kolkata") }
+            .format(Date(timestamp)) + " IST"
+    }
+
+    fun record(level: String, source: String, message: String) {
+        val safeLevel = level.uppercase(Locale.US).take(12)
+        val safeSource = source.take(48)
+        val safeMessage = message.replace(Regex("[\\r\\n\\t]+"), " ").take(1200)
+        synchronized(lock) {
+            file.parentFile?.mkdirs()
+            if (file.exists() && file.length() >= MAX_BYTES) {
+                val rotated = File(file.parentFile, "events.previous.jsonl")
+                if (rotated.exists()) rotated.delete()
+                file.renameTo(rotated)
+            }
+            val row = JSONObject()
+                .put("timestamp", System.currentTimeMillis())
+                .put("level", safeLevel)
+                .put("source", safeSource)
+                .put("message", safeMessage)
+            file.appendText(row.toString() + "\n", Charsets.UTF_8)
+        }
+    }
+
+    fun read(limit: Int = 500): List<Entry> = synchronized(lock) {
+        if (!file.isFile) return@synchronized emptyList()
+        file.readLines(Charsets.UTF_8).asSequence()
+            .filter { it.isNotBlank() }
+            .mapNotNull { line ->
+                runCatching {
+                    val row = JSONObject(line)
+                    Entry(
+                        timestamp = row.getLong("timestamp"),
+                        level = row.optString("level", "INFO"),
+                        source = row.optString("source", "SYSTEM"),
+                        message = row.optString("message", "")
+                    )
+                }.getOrNull()
+            }
+            .toList()
+            .takeLast(limit.coerceIn(1, 2000))
+            .asReversed()
+    }
+
+    fun clear() = synchronized(lock) {
+        if (file.exists()) file.delete()
+        File(file.parentFile, "events.previous.jsonl").takeIf { it.exists() }?.delete()
+    }
+
+    fun exportText(limit: Int = 2000): String = read(limit).asReversed().joinToString("\n") {
+        "${it.displayTime()} [${it.level}] [${it.source}] ${it.message}"
+    }
+
+    companion object {
+        private const val MAX_BYTES = 2L * 1024L * 1024L
+        private val lock = Any()
+    }
+}
