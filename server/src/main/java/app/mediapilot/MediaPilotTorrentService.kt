@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.IBinder
 import android.net.Uri
 import androidx.core.app.NotificationCompat
+import app.mediapilot.logging.MediaPilotLogStore
 import app.mediapilot.library.ImportJobStore
 import app.mediapilot.library.CompletedTorrentImportEnqueuer
 import app.mediapilot.library.CompletedImportJobStore
@@ -50,6 +51,7 @@ class MediaPilotTorrentService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        MediaPilotLogStore(this).record("INFO", "TORRENT_SERVICE", "Torrent service created")
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
         foregroundActive = true
@@ -108,6 +110,7 @@ class MediaPilotTorrentService : Service() {
             while (currentCoroutineContext().isActive) {
                 try {
                     currentEngine.start()
+                    MediaPilotLogStore(this@MediaPilotTorrentService).record("INFO", "TORRENT_ENGINE", "Native torrent engine started")
                     healthySince = System.currentTimeMillis()
                     while (currentCoroutineContext().isActive) {
                         val torrents = currentEngine.snapshots()
@@ -175,6 +178,7 @@ class MediaPilotTorrentService : Service() {
                         foregroundActive = true
                     }
                     val detail = failure.message ?: failure.javaClass.simpleName
+                    MediaPilotLogStore(this@MediaPilotTorrentService).record("ERROR", "TORRENT_ENGINE", "Engine loop failure: $detail")
                     currentEngine.recordServiceDiagnostic("Engine loop failure: $detail")
                     updateNotificationText("Torrent engine recovering: $detail")
                     // Tear down a partially failed session before retrying start().
@@ -319,6 +323,7 @@ class MediaPilotTorrentService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onDestroy() {
+        MediaPilotLogStore(this).record("INFO", "TORRENT_SERVICE", "Torrent service stopping")
         val scopeJob = serviceScope.coroutineContext[kotlinx.coroutines.Job]
         // Stop new monitor/save calls before taking the engine mutex for shutdown.
         scopeJob?.cancel()
