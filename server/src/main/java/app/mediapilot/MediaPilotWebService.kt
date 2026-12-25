@@ -946,6 +946,54 @@ class MediaPilotWebService : Service() {
                             ContentType.Application.Json
                         )
                     }
+                    get("/api/v1/settings/tmdb") {
+                        if (!requireRootAuthorization(call)) return@get
+                        val configured = !getSharedPreferences("mediapilot", MODE_PRIVATE)
+                            .getString("tmdb_api_key", "").isNullOrBlank()
+                        call.respondText(
+                            JSONObject().put("api_version", "v1").put("configured", configured).toString(),
+                            ContentType.Application.Json
+                        )
+                    }
+                    put("/api/v1/settings/tmdb") {
+                        if (!requireRootAuthorization(call)) return@put
+                        val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
+                        if (body == null || !body.has("api_key") || body.opt("api_key") !is String) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_TMDB_SETTINGS", "Provide api_key as a string")
+                            return@put
+                        }
+                        val apiKey = body.optString("api_key").trim()
+                        if (apiKey.length > 256) {
+                            respondApiError(call, HttpStatusCode.BadRequest, "INVALID_TMDB_KEY", "TMDB API key is too long")
+                            return@put
+                        }
+                        if (apiKey.isNotEmpty()) {
+                            val connection = try {
+                                (URL("https://api.themoviedb.org/3/configuration?api_key=" +
+                                    URLEncoder.encode(apiKey, "UTF-8")).openConnection() as HttpURLConnection).apply {
+                                    requestMethod = "GET"
+                                    connectTimeout = 8000
+                                    readTimeout = 10000
+                                }
+                            } catch (_: Exception) {
+                                respondApiError(call, HttpStatusCode.BadGateway, "TMDB_VALIDATION_FAILED", "Could not reach TMDB to validate this key")
+                                return@put
+                            }
+                            val valid = try { connection.responseCode in 200..299 } catch (_: Exception) { false }
+                            connection.disconnect()
+                            if (!valid) {
+                                respondApiError(call, HttpStatusCode.BadRequest, "TMDB_KEY_REJECTED", "TMDB rejected this API key")
+                                return@put
+                            }
+                        }
+                        getSharedPreferences("mediapilot", MODE_PRIVATE).edit()
+                            .putString("tmdb_api_key", apiKey).apply()
+                        call.respondText(
+                            JSONObject().put("api_version", "v1")
+                                .put("configured", apiKey.isNotEmpty()).put("status", "saved").toString(),
+                            ContentType.Application.Json
+                        )
+                    }
                     get("/api/v1/settings") {
                         if (!requireRootAuthorization(call)) return@get
                         val prefs = serverSettingsPreferences()
