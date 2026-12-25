@@ -3,8 +3,42 @@ package app.mediapilot.server
 import android.content.Context
 import org.json.JSONObject
 import java.security.MessageDigest
+import java.math.BigDecimal
 
 enum class MediaPilotPlaybackStatus { PLAYING, PAUSED, STOPPED }
+
+/** Parses a JSON number only when it is an exact signed 64-bit integer. */
+internal fun parseIntegralPlaybackMillis(value: Any?): Long? {
+    if (value !is Number) return null
+    return try {
+        BigDecimal(value.toString()).longValueExact()
+    } catch (_: ArithmeticException) {
+        null
+    } catch (_: NumberFormatException) {
+        null
+    }
+}
+
+internal data class MediaPilotPlaybackRequest(
+    val status: MediaPilotPlaybackStatus,
+    val positionMs: Long,
+    val durationMs: Long
+)
+
+/** Validates the complete playback PUT payload before the route touches storage. */
+internal fun parseMediaPilotPlaybackRequest(body: JSONObject?): MediaPilotPlaybackRequest? {
+    body ?: return null
+    val status = when ((body.opt("status") as? String ?: return null).lowercase()) {
+        "playing" -> MediaPilotPlaybackStatus.PLAYING
+        "paused" -> MediaPilotPlaybackStatus.PAUSED
+        "stopped" -> MediaPilotPlaybackStatus.STOPPED
+        else -> return null
+    }
+    val position = parseIntegralPlaybackMillis(body.opt("position_ms")) ?: return null
+    val duration = parseIntegralPlaybackMillis(body.opt("duration_ms")) ?: return null
+    if (position < 0L || duration < 0L || position > duration) return null
+    return MediaPilotPlaybackRequest(status, position, duration)
+}
 
 data class MediaPilotPlaybackState(
     val mediaId: String,

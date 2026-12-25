@@ -1,6 +1,7 @@
 package app.mediapilot.server
 
 import android.content.Context
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,6 +33,32 @@ class MediaPilotPlaybackStateStoreTest {
             context.getSharedPreferences("mediapilot_playback_state", Context.MODE_PRIVATE)
                 .edit().clear().commit()
         }
+    }
+
+    @Test fun playbackMillisParserAcceptsOnlyExactLongIntegers() {
+        assertEquals(1234L, parseIntegralPlaybackMillis(1234))
+        assertEquals(1234L, parseIntegralPlaybackMillis(1234.0))
+        assertNull(parseIntegralPlaybackMillis(1234.5))
+        assertNull(parseIntegralPlaybackMillis(Double.NaN))
+        assertNull(parseIntegralPlaybackMillis("1234"))
+        assertNull(parseIntegralPlaybackMillis(java.math.BigDecimal("9223372036854775808")))
+    }
+
+    @Test fun playbackPutPayloadRequiresKnownStatusAndExactNonNegativePositions() {
+        val valid = parseMediaPilotPlaybackRequest(
+            JSONObject("""{"status":"paused","position_ms":1200,"duration_ms":9000}""")
+        )
+        assertNotNull(valid)
+        assertEquals(MediaPilotPlaybackStatus.PAUSED, valid?.status)
+        assertEquals(1200L, valid?.positionMs)
+        assertEquals(9000L, valid?.durationMs)
+
+        assertNull(parseMediaPilotPlaybackRequest(JSONObject("""{"status":"paused","position_ms":1200.5,"duration_ms":9000}""")))
+        assertNull(parseMediaPilotPlaybackRequest(JSONObject("""{"status":"unknown","position_ms":1200,"duration_ms":9000}""")))
+        assertNull(parseMediaPilotPlaybackRequest(JSONObject("""{"status":"playing","position_ms":-1,"duration_ms":9000}""")))
+        assertNull(parseMediaPilotPlaybackRequest(JSONObject("""{"status":"playing","position_ms":9001,"duration_ms":9000}""")))
+        assertNull(parseMediaPilotPlaybackRequest(JSONObject("""{"status":"playing","position_ms":"1200","duration_ms":9000}""")))
+        assertNull(parseMediaPilotPlaybackRequest(null))
     }
 
     @Test fun invalidPlaybackPositionIsRejected() {
