@@ -46,6 +46,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import app.mediapilot.logging.MediaPilotLogStore
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
@@ -247,6 +250,8 @@ private fun HeadlessServerControls(
                     }
                 },modifier=Modifier.fillMaxWidth()) { Text("Open battery optimization settings") }
                 androidx.compose.material3.HorizontalDivider(color=Color(0xFF343438))
+                RootBackgroundProtectionPanel()
+                androidx.compose.material3.HorizontalDivider(color=Color(0xFF343438))
                 Text("Settings & diagnostics",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
                 Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.SpaceBetween) {
                     Column(Modifier.weight(1f)) {
@@ -322,4 +327,68 @@ private fun MetricTile(label:String,value:String,modifier:Modifier=Modifier) {
             Text(value,style=MaterialTheme.typography.titleMedium,color=Color(0xFFF4F4F5),fontWeight=FontWeight.Bold)
         }
     }
+}
+
+
+@androidx.compose.runtime.Composable
+private fun RootBackgroundProtectionPanel() {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf("Optional. Requires Magisk root approval.") }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Root background protection", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text("Optionally whitelist MediaPilot from Doze and relax Android background app-ops. This is app-specific and reversible; it does not make Android force-stop impossible.", color = Color(0xFFA1A1AA), style = MaterialTheme.typography.bodySmall)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                busy = true
+                scope.launch {
+                    result = withContext(Dispatchers.IO) {
+                        runMediaPilotRootCommands(
+                            listOf(
+                                "cmd deviceidle whitelist +app.mediapilot",
+                                "cmd appops set app.mediapilot RUN_IN_BACKGROUND allow",
+                                "cmd appops set app.mediapilot RUN_ANY_IN_BACKGROUND allow"
+                            )
+                        )
+                    }
+                    busy = false
+                }
+            }, enabled = !busy, modifier = Modifier.weight(1f)) { Text(if (busy) "Applying…" else "Apply root protection") }
+            OutlinedButton(onClick = {
+                busy = true
+                scope.launch {
+                    result = withContext(Dispatchers.IO) {
+                        runMediaPilotRootCommands(
+                            listOf(
+                                "cmd deviceidle whitelist -app.mediapilot",
+                                "cmd appops set app.mediapilot RUN_IN_BACKGROUND default",
+                                "cmd appops set app.mediapilot RUN_ANY_IN_BACKGROUND default"
+                            )
+                        )
+                    }
+                    busy = false
+                }
+            }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Revert") }
+        }
+        Text(result, color = Color(0xFFD4D4D8), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+private fun runMediaPilotRootCommands(commands: List<String>): String {
+    val output = StringBuilder()
+    for (command in commands) {
+        try {
+            val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+            val text = process.inputStream.bufferedReader().use { it.readText() }.trim()
+            val exit = process.waitFor()
+            output.append(if (exit == 0) "✓ " else "✕ ")
+                .append(command).append(" (exit ").append(exit).append(")")
+            if (text.isNotBlank()) output.append("\\n").append(text)
+            output.append("\\n")
+        } catch (error: Exception) {
+            output.append("✕ ").append(command).append(": ")
+                .append(error.message ?: "root command failed").append("\\n")
+        }
+    }
+    return output.toString().trim().ifBlank { "No root command output." }
 }
